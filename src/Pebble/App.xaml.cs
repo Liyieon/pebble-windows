@@ -110,6 +110,15 @@ public partial class App : Application
     static void Touch(string path) { try { Directory.CreateDirectory(Paths.Dir); File.WriteAllText(path, ""); } catch (Exception) { } }
     static void TryDelete(string path) { try { File.Delete(path); } catch (Exception) { } }
 
+    static string QuietFile => Path.Combine(Paths.Dir, "quiet");
+
+    /// <summary>Whether Pebble pops out now and then to say something. Off when %APPDATA%\Pebble\quiet exists.</summary>
+    public static bool Chatty
+    {
+        get => !File.Exists(QuietFile);
+        set { if (value) TryDelete(QuietFile); else Touch(QuietFile); }
+    }
+
     public SessionStore Store => store!;
     public bool HooksInstalled => HookInstaller.IsInstalled(Paths.ClaudeSettings);
 
@@ -153,12 +162,15 @@ public partial class App : Application
         var hooks = new Forms.ToolStripMenuItem("即時狀態（Claude Code hooks）") { CheckOnClick = false };
         hooks.Click += (_, _) => SetHooks(!HooksInstalled);
         menu.Items.Add(hooks);
+        var chatty = new Forms.ToolStripMenuItem("讓 Pebble 偶爾說話");
+        chatty.Click += (_, _) => { Chatty = !Chatty; pill?.SetChatty(Chatty); };
+        menu.Items.Add(chatty);
         var auto = new Forms.ToolStripMenuItem("開機時啟動");
         auto.Click += (_, _) => Autostart.Set(!Autostart.IsOn);
         menu.Items.Add(auto);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("結束", null, (_, _) => Shutdown());
-        menu.Opening += (_, _) => { hooks.Checked = HooksInstalled; auto.Checked = Autostart.IsOn; };
+        menu.Opening += (_, _) => { hooks.Checked = HooksInstalled; auto.Checked = Autostart.IsOn; chatty.Checked = Chatty; };
         tray = new Forms.NotifyIcon
         {
             Text = "Pebble",

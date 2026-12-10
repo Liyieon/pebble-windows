@@ -83,6 +83,10 @@ Pebble 不會刪除或修改你的專案檔案，對話紀錄只讀不寫。它�
 | 登錄檔 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `Pebble` 值 | 開機啟動 | 只有你勾選「開機時啟動」時 |
 | 網路 | 只聽本機 `127.0.0.1`，需要密鑰，外部連不進來；不會連上網 | 開著時 |
 | 開啟程式 | `claude://` 連結、把終端機視窗叫到前面，或用 Windows Terminal 執行 `claude --resume <id>` | 只有你按「前往」時 |
+| `%APPDATA%\Pebble\outbox\*.txt` | 暫存你要傳給 Claude 的訊息，終端機一讀到就刪掉 | 只有你按「送出」時 |
+| 剪貼簿 | 工作階段還開著時，把你的訊息放進剪貼簿，再把它的視窗叫到前面，由你貼上 | 只有你按「送出」時 |
+| 傳訊息給 Claude | 工作階段已關閉時，用 Windows Terminal 執行 `claude --resume <id> "<你的訊息>"`；Claude 照常在終端機裡問你權限 | 只有你按「送出」時 |
+| `%APPDATA%\Pebble\quiet`、`clear-window.*`、`error.log` | 記住「Pebble 偶爾說話」關閉、透明視窗能不能用、錯誤紀錄 | 需要時 |
 
 允許／拒絕只會送給 Claude 桌面版的請求，而且要你按按鈕或 `Ctrl+Alt+Y`／`Ctrl+Alt+N`。
 

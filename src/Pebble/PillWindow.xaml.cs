@@ -99,6 +99,7 @@ public partial class PillWindow : Window
             ["type"] = "snapshot",
             ["hooks"] = hooks,
             ["now"] = DateTimeOffset.Now.ToUnixTimeMilliseconds(),
+            ["chatty"] = App.Chatty,
             ["sessions"] = JsonSerializer.SerializeToNode(sessions.Take(40).Select(View), Json),
         };
         Post(node);
@@ -120,6 +121,8 @@ public partial class PillWindow : Window
     /// <summary>A session finished or asks for you: the pill grows with it, without taking the keyboard.</summary>
     public void Announce(string sessionId, string? askId) =>
         Post(new JsonObject { ["type"] = "news", ["sessionId"] = sessionId, ["askId"] = askId });
+
+    public void SetChatty(bool on) => Post(new JsonObject { ["type"] = "chatty", ["on"] = on });
 
     public void Toggle()
     {
@@ -148,6 +151,13 @@ public partial class PillWindow : Window
             case "open":
                 if (app.Store.Rows.FirstOrDefault(s => s.Id == S("sessionId")) is { } row) Jumper.Open(row);
                 break;
+            case "prompt":
+            {
+                var row = app.Store.Rows.FirstOrDefault(s => s.Id == S("sessionId"));
+                var (sent, note) = row is null ? (false, "找不到這個工作階段了。") : Jumper.Send(row, S("text"));
+                Post(new JsonObject { ["type"] = "sent", ["ok"] = sent, ["note"] = note });
+                break;
+            }
             case "hooks":
                 app.SetHooks(m["on"]?.GetValue<bool>() ?? true);
                 break;
