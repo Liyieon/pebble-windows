@@ -58,7 +58,7 @@ static class Jumper
     /// <summary>A message from Pebble for Claude. A session still open somewhere gets it on the clipboard and its window in
     /// front, so you paste it there and nothing runs twice; a closed one is resumed in Windows Terminal with the message as
     /// its first prompt. The text never passes through a command line: pebble-hook reads it from a file only Pebble writes.</summary>
-    public static (bool ok, string note) Send(Session s, string text)
+    public static (bool ok, string note) Send(Session s, string text, bool desktop)
     {
         text = text.Trim();
         if (text.Length == 0) return (false, "訊息是空的。");
@@ -72,18 +72,27 @@ static class Jumper
             Shell($"claude://code/continue?session={Uri.EscapeDataString(desk)}");
             return (true, "已複製訊息，在 Claude 裡按 Ctrl+V 再送出就好。");
         }
-        if (s.Pid is int pid && WindowOf(pid) is IntPtr hwnd && hwnd != IntPtr.Zero)
+        if (!desktop && s.Pid is int pid && WindowOf(pid) is IntPtr hwnd && hwnd != IntPtr.Zero)
         {
             if (!Copy(text)) return (false, "剪貼簿被別的程式占用，請再試一次。");
             Native.BringForward(hwnd);
             return (true, "已複製訊息，在它的視窗按 Ctrl+V、Enter 就送出囉。");
         }
 
+        var cwd = s.Cwd is { Length: > 0 } c && Directory.Exists(c) ? c : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (desktop)
+        {
+            // Claude desktop takes a prompt only for a new Code session: it fills the box, asks you to confirm the folder,
+            // and waits for your Enter. https://support.claude.com/en/articles/14729294
+            if (text.Length > 5000) return (false, "Claude 桌面版的訊息上限是 5000 字。");
+            Shell($"claude://code/new?q={Uri.EscapeDataString(text)}&folder={Uri.EscapeDataString(cwd)}");
+            return (true, "在 Claude 桌面版開好新對話了，確認資料夾後按 Enter 送出。");
+        }
+
         var outbox = Path.Combine(Paths.Dir, "outbox");
         Directory.CreateDirectory(outbox);
         var file = Path.Combine(outbox, $"{Guid.NewGuid():N}.txt");
         File.WriteAllText(file, text, new System.Text.UTF8Encoding(false));
-        var cwd = s.Cwd is { Length: > 0 } c && Directory.Exists(c) ? c : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         try
         {
             try

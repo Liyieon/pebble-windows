@@ -153,8 +153,8 @@ public partial class PillWindow : Window
                 break;
             case "prompt":
             {
-                var row = app.Store.Rows.FirstOrDefault(s => s.Id == S("sessionId"));
-                var (sent, note) = row is null ? (false, "找不到這個工作階段了。") : Jumper.Send(row, S("text"));
+                var target = app.Store.Rows.FirstOrDefault(s => s.Id == S("sessionId"));
+                var (sent, note) = target is null ? (false, "找不到這個工作階段了。") : Jumper.Send(target, S("text"), S("via") != "terminal");
                 Post(new JsonObject { ["type"] = "sent", ["ok"] = sent, ["note"] = note });
                 break;
             }

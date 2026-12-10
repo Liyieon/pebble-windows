@@ -85,7 +85,7 @@ Pebble 不會刪除或修改你的專案檔案，對話紀錄只讀不寫。它�
 | 開啟程式 | `claude://` 連結、把終端機視窗叫到前面，或用 Windows Terminal 執行 `claude --resume <id>` | 只有你按「前往」時 |
 | `%APPDATA%\Pebble\outbox\*.txt` | 暫存你要傳給 Claude 的訊息，終端機一讀到就刪掉 | 只有你按「送出」時 |
 | 剪貼簿 | 工作階段還開著時，把你的訊息放進剪貼簿，再把它的視窗叫到前面，由你貼上 | 只有你按「送出」時 |
-| 傳訊息給 Claude | 工作階段已關閉時，用 Windows Terminal 執行 `claude --resume <id> "<你的訊息>"`；Claude 照常在終端機裡問你權限 | 只有你按「送出」時 |
+| 傳訊息給 Claude | 選「Claude 桌面版」：開 `claude://code/new?q=…&folder=…`，桌面版會先請你確認資料夾，按 Enter 才送出。選「終端機」且工作階段已關閉時，用 Windows Terminal 執行 `claude --resume <id> "<你的訊息>"`；Claude 照常在終端機裡問你權限 | 只有你按「送出」時 |
 | `%APPDATA%\Pebble\quiet`、`clear-window.*`、`error.log` | 記住「Pebble 偶爾說話」關閉、透明視窗能不能用、錯誤紀錄 | 需要時 |
 
 允許／拒絕只會送給 Claude 桌面版的請求，而且要你按按鈕或 `Ctrl+Alt+Y`／`Ctrl+Alt+N`。

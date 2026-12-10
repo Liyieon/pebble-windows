@@ -14,7 +14,7 @@
     sessions: [], hooks: true, now: Date.now(), chatty: true,
     mode: "tab", peekId: null, pinned: false, sel: 0, filter: "",
     hover: false, leaveTimer: 0, peekTimer: 0, failed: {},
-    composeId: null, draft: "", composeNote: "",
+    composeId: null, draft: "", composeNote: "", via: (() => { try { return localStorage.getItem("via") || "desktop"; } catch { return "desktop"; } })(),
     say: null, sayNew: false, sayTimer: 0, nextSay: 0,
   };
 
@@ -215,7 +215,12 @@
   function composeView(s) {
     const body = `<div class="what talk">傳訊息給 Claude</div>
       <textarea rows="3" maxlength="8000" placeholder="想請 Claude 接著做什麼？"></textarea>
-      <div class="note">${esc(st.composeNote || "Pebble 會帶著這段話接續這個工作階段。")}</div>
+      <div class="via" role="radiogroup" aria-label="用什麼送出">
+        <button class="${st.via === "desktop" ? "on" : ""}" data-act="via" data-v="desktop" role="radio" aria-checked="${st.via === "desktop"}">Claude 桌面版</button>
+        <button class="${st.via === "terminal" ? "on" : ""}" data-act="via" data-v="terminal" role="radio" aria-checked="${st.via === "terminal"}">終端機</button></div>
+      <div class="note">${esc(st.composeNote || (s.desktop ? "會複製訊息並打開這個對話，貼上就能送出。"
+        : st.via === "desktop" ? "會在 Claude 桌面版、同一個資料夾開新對話並填好訊息，你按 Enter 送出。"
+        : "會在終端機接續這個工作階段直接送出；它還開著的話，會複製訊息讓你貼上。"))}</div>
       <div class="row-buttons"><button class="primary" data-act="send">送出<kbd>Ctrl+Enter</kbd></button>
       <button data-act="away">取消<kbd>Esc</kbd></button></div>`;
     return card(s, "sit", body);
@@ -307,7 +312,7 @@
     const text = st.draft.trim();
     if (!s || !text) return;
     if (busy(s)) { st.composeNote = "Claude 正在忙這個工作階段，等它停下來再傳。"; return render(); }
-    send({ type: "prompt", sessionId: s.id, text });
+    send({ type: "prompt", sessionId: s.id, text, via: st.via });
   }
 
   // ---------- input ----------
@@ -327,6 +332,11 @@
     if (act === "away") return setMode("tab");
     if (act === "hooks") return send({ type: "hooks", on: true });
     if (act === "send") return submit();
+    if (act === "via") {
+      st.via = el.dataset.v === "terminal" ? "terminal" : "desktop";
+      try { localStorage.setItem("via", st.via); } catch { /* private mode */ }
+      return render();
+    }
     if (act === "reply") {
       e.stopPropagation();
       const row = el.dataset.i !== undefined ? visible()[+el.dataset.i] : s;
