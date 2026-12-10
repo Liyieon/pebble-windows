@@ -21,6 +21,9 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        DispatcherUnhandledException += (_, a) => { Report(a.Exception); a.Handled = true; };
+        AppDomain.CurrentDomain.UnhandledException += (_, a) => Report(a.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, a) => { Log(a.Exception); a.SetObserved(); };
         single = new Mutex(true, @"Local\Pebble.single", out var first);
         if (!first) { Shutdown(); return; }
 
@@ -35,13 +38,77 @@ public partial class App : Application
         });
         server.OnAbandoned += id => Dispatcher.Invoke(() => { store.Settle(id); Refresh(); });
 
-        pill = new PillWindow(this);
-        pill.Show();
         SetUpTray();
+        OpenPill();
         scan.Tick += (_, _) => Refresh();
         scan.Start();
         Refresh();
     }
+
+    // ---------- the pill: clear window if it works on this PC, else the opaque one ----------
+    static string ClearTrial => Path.Combine(Paths.Dir, "clear-window.trying");
+    static string ClearOff => Path.Combine(Paths.Dir, "clear-window.off");
+
+    void OpenPill()
+    {
+        // A clear window that never got its page up last time (crash or hang) means this PC can't do it: use the opaque one.
+        if (File.Exists(ClearTrial)) { Touch(ClearOff); TryDelete(ClearTrial); }
+        var clear = !File.Exists(ClearOff) && Environment.GetEnvironmentVariable("PEBBLE_OPAQUE") is null;
+        if (clear) Touch(ClearTrial);
+        try
+        {
+            pill = new PillWindow(this, clear);
+            pill.Show();
+        }
+        catch (Exception ex) when (clear)
+        {
+            Log(ex);
+            UseOpaque(pill);
+        }
+    }
+
+    public void WebStarted(PillWindow w) { if (w.Clear) TryDelete(ClearTrial); }
+
+    public void WebFailed(PillWindow w, Exception ex)
+    {
+        Log(ex);
+        if (w.Clear) UseOpaque(w);
+        else Report(ex);
+    }
+
+    void UseOpaque(PillWindow? old)
+    {
+        Touch(ClearOff); TryDelete(ClearTrial);
+        try { old?.Close(); } catch (Exception) { }
+        pill = new PillWindow(this, false);
+        pill.Show();
+        Refresh();
+    }
+
+    // ---------- errors: written to %APPDATA%\Pebble\error.log, shown once ----------
+    bool reported;
+
+    static void Log(Exception? ex)
+    {
+        try
+        {
+            Directory.CreateDirectory(Paths.Dir);
+            File.AppendAllText(Path.Combine(Paths.Dir, "error.log"), $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss}] {ex}\r\n\r\n");
+        }
+        catch (Exception) { }
+    }
+
+    void Report(Exception? ex)
+    {
+        Log(ex);
+        if (reported) return;
+        reported = true;
+        MessageBox.Show($"Pebble 遇到錯誤：{ex?.Message}\n\n詳細內容在 {Path.Combine(Paths.Dir, "error.log")}",
+            "Pebble", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    static void Touch(string path) { try { Directory.CreateDirectory(Paths.Dir); File.WriteAllText(path, ""); } catch (Exception) { } }
+    static void TryDelete(string path) { try { File.Delete(path); } catch (Exception) { } }
 
     public SessionStore Store => store!;
     public bool HooksInstalled => HookInstaller.IsInstalled(Paths.ClaudeSettings);

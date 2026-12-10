@@ -5,6 +5,8 @@
   const host = window.chrome && window.chrome.webview;
   const send = (m) => host && host.postMessage(m);
   const root = document.getElementById("root");
+  // The opaque window (PCs where a clear one fails) draws the panel edge to edge; the character stays inside it.
+  const opaque = location.search.includes("opaque");
 
   const st = {
     sessions: [], hooks: true, now: Date.now(),
@@ -58,7 +60,7 @@
     else if (st.mode === "list") html = listView();
     else { st.mode = "tab"; html = tabView(); }
     root.innerHTML = html;
-    document.body.className = `s-${mood()}`;
+    document.body.className = `s-${mood()}${opaque ? " opaque" : ""}`;
     if (st.mode === "list") {
       const input = root.querySelector("input");
       if (input) { input.value = st.filter; input.focus(); input.setSelectionRange(st.filter.length, st.filter.length); }

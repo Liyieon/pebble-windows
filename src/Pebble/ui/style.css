@@ -104,3 +104,11 @@ kbd { font: 11px "Cascadia Code", Consolas, monospace; color: #8c919b; margin-le
   display: flex; gap: 8px; align-items: center; }
 .banner span { flex: 1; }
 .banner button { height: 30px; flex: none; }
+
+/* opaque window: no room outside the panel, so everything sits inside it */
+.opaque { background: var(--bg0); }
+.opaque .stage, .opaque .stage.peek-stage { padding: 0; }
+.opaque .panel { border: 0; border-radius: 0; box-shadow: none; }
+.opaque .peek { width: 420px; }
+.opaque .list { width: 440px; }
+.opaque .m.perch { left: 14px; top: 12px; width: 44px; height: 44px; }

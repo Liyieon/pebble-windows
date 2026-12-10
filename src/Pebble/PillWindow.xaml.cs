@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Interop;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
 using Pebble.Core;
 
 namespace Pebble;
@@ -19,6 +20,10 @@ public partial class PillWindow : Window
     bool lastHooks;
     const int HkList = 1, HkAllow = 2, HkDeny = 3, HkOpen = 4, HkAway = 5;
     bool askKeys;
+    /// <summary>Clear window, so the character can sit over the panel's edge. False: the older opaque window cut to shape.</summary>
+    public readonly bool Clear;
+    readonly Func<CoreWebView2Environment, Task> ensureWeb;
+    readonly Func<CoreWebView2?> coreWeb;
 
     static readonly JsonSerializerOptions Json = new()
     {
@@ -26,10 +31,27 @@ public partial class PillWindow : Window
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
     };
 
-    public PillWindow(App app)
+    public PillWindow(App app, bool clear)
     {
         this.app = app;
+        Clear = clear;
         InitializeComponent();
+        if (clear)
+        {
+            AllowsTransparency = true;
+            Background = System.Windows.Media.Brushes.Transparent;
+            var web = new WebView2CompositionControl { DefaultBackgroundColor = System.Drawing.Color.Transparent };
+            ensureWeb = env => web.EnsureCoreWebView2Async(env);
+            coreWeb = () => web.CoreWebView2;
+            Content = web;
+        }
+        else
+        {
+            var web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x0F, 0x10, 0x13) };
+            ensureWeb = env => web.EnsureCoreWebView2Async(env);
+            coreWeb = () => web.CoreWebView2;
+            Content = web;
+        }
         SourceInitialized += (_, _) =>
         {
             hwnd = new WindowInteropHelper(this).Handle;
@@ -37,10 +59,15 @@ public partial class PillWindow : Window
             source.AddHook(WndProc);
             var ex = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
             Native.SetWindowLong(hwnd, Native.GWL_EXSTYLE, ex | Native.WS_EX_TOOLWINDOW);
+            Clip(Width, Height);
             Native.RegisterHotKey(hwnd, HkList, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, 0x50); // P
         };
         Deactivated += (_, _) => Post(new JsonObject { ["type"] = "blur" });
-        Loaded += async (_, _) => await StartWeb();
+        Loaded += async (_, _) =>
+        {
+            try { await StartWeb(); }
+            catch (Exception ex) { app.WebFailed(this, ex); }
+        };
         Place(72, 54);
     }
 
@@ -48,10 +75,8 @@ public partial class PillWindow : Window
     {
         var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pebble", "WebView2");
         var env = await CoreWebView2Environment.CreateAsync(null, data);
-        // Clear background: the page draws only the panel, so the character can sit over its edge.
-        Web.DefaultBackgroundColor = System.Drawing.Color.Transparent;
-        await Web.EnsureCoreWebView2Async(env);
-        var core = Web.CoreWebView2;
+        await ensureWeb(env);
+        var core = coreWeb()!;
         core.Settings.AreDefaultContextMenusEnabled = false;
         core.Settings.IsZoomControlEnabled = false;
         core.Settings.AreDevToolsEnabled = Environment.GetEnvironmentVariable("PEBBLE_DEVTOOLS") is not null;
@@ -61,8 +86,8 @@ public partial class PillWindow : Window
         core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith("https://pebble.local/")) e.Cancel = true; };
         core.NewWindowRequested += (_, e) => e.Handled = true;
         core.DownloadStarting += (_, e) => e.Cancel = true;
-        core.NavigationCompleted += (_, _) => { ready = true; ShowSnapshot(last, lastHooks); };
-        core.Navigate("https://pebble.local/index.html");
+        core.NavigationCompleted += (_, _) => { ready = true; app.WebStarted(this); ShowSnapshot(last, lastHooks); };
+        core.Navigate(Clear ? "https://pebble.local/index.html" : "https://pebble.local/index.html?opaque");
     }
 
     public void ShowSnapshot(List<Session> sessions, bool hooks)
@@ -104,7 +129,7 @@ public partial class PillWindow : Window
 
     void Post(JsonObject o)
     {
-        if (ready) Web.CoreWebView2.PostWebMessageAsJson(o.ToJsonString());
+        if (ready) coreWeb()?.PostWebMessageAsJson(o.ToJsonString());
     }
 
     void OnMessage(string json)
@@ -172,6 +197,18 @@ public partial class PillWindow : Window
         var area = SystemParameters.WorkArea;
         Width = w; Height = h;
         Left = area.Left + (area.Width - w) / 2;
-        Top = area.Top;
+        Top = Clear ? area.Top : area.Top + 6;
+        Clip(w, h);
+    }
+
+    /// <summary>Opaque window only: cut it to the panel's shape with a window region.</summary>
+    void Clip(double w, double h)
+    {
+        if (Clear || hwnd == IntPtr.Zero) return;
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        int pw = (int)Math.Round(w * dpi.DpiScaleX), ph = (int)Math.Round(h * dpi.DpiScaleY);
+        int corner = (int)Math.Round((h <= 40 ? h : 44) * dpi.DpiScaleX);
+        var rgn = Native.CreateRoundRectRgn(0, 0, pw + 1, ph + 1, corner, corner);
+        Native.SetWindowRgn(hwnd, rgn, true);   // Windows owns the region from here on
     }
 }
