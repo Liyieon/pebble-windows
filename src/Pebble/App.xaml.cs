@@ -15,6 +15,7 @@ public partial class App : Application
     Forms.NotifyIcon? tray;
     readonly DispatcherTimer scan = new() { Interval = TimeSpan.FromSeconds(2) };
 
+    static string IconPath => Path.Combine(AppContext.BaseDirectory, "pebble.ico");
     public static string HookExe => Path.Combine(AppContext.BaseDirectory, "pebble-hook.exe");
 
     protected override void OnStartup(StartupEventArgs e)
@@ -94,7 +95,7 @@ public partial class App : Application
         tray = new Forms.NotifyIcon
         {
             Text = "Pebble",
-            Icon = System.Drawing.SystemIcons.Information,   // TODO: a real icon
+            Icon = File.Exists(IconPath) ? new System.Drawing.Icon(IconPath) : System.Drawing.SystemIcons.Application,
             ContextMenuStrip = menu,
             Visible = true,
         };

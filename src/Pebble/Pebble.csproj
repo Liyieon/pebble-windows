@@ -11,6 +11,7 @@
     <RootNamespace>Pebble</RootNamespace>
     <Version>0.1.0</Version>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>pebble.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
@@ -26,6 +27,7 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="ui\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="pebble.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <!-- pebble-hook.exe sits next to Pebble.exe: the hooks in ~/.claude/settings.json point at it. -->
   <Target Name="CopyHook" AfterTargets="Build" Condition="'$(OS)' == 'Windows_NT'">

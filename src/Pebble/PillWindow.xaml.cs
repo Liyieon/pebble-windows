@@ -35,14 +35,14 @@ public partial class PillWindow : Window
             hwnd = new WindowInteropHelper(this).Handle;
             source = HwndSource.FromHwnd(hwnd);
             source.AddHook(WndProc);
-            Native.RoundCorners(hwnd);
             var ex = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
             Native.SetWindowLong(hwnd, Native.GWL_EXSTYLE, ex | Native.WS_EX_TOOLWINDOW);
+            Clip(Width, Height);
             Native.RegisterHotKey(hwnd, HkList, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, 0x50); // P
         };
         Deactivated += (_, _) => Post(new JsonObject { ["type"] = "blur" });
         Loaded += async (_, _) => await StartWeb();
-        Place(180, 30);
+        Place(52, 36);
     }
 
     async Task StartWeb()
@@ -113,7 +113,7 @@ public partial class PillWindow : Window
         switch (S("type"))
         {
             case "size":
-                Place(m["w"]?.GetValue<double>() ?? 180, m["h"]?.GetValue<double>() ?? 30);
+                Place(m["w"]?.GetValue<double>() ?? 52, m["h"]?.GetValue<double>() ?? 36);
                 break;
             case "answer":
                 var ok = app.Answer(S("askId"), S("choice"));
@@ -172,5 +172,18 @@ public partial class PillWindow : Window
         Width = w; Height = h;
         Left = area.Left + (area.Width - w) / 2;
         Top = area.Top + 6;
+        Clip(w, h);
+    }
+
+    /// <summary>Cuts the window to the pill's shape: fully round when it is a tab, 22 px corners when it is a card.
+    /// A WebView2 window can't be transparent, so the shape comes from a window region.</summary>
+    void Clip(double w, double h)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
+        int pw = (int)Math.Round(w * dpi.DpiScaleX), ph = (int)Math.Round(h * dpi.DpiScaleY);
+        int corner = (int)Math.Round((h <= 40 ? h : 44) * dpi.DpiScaleX);
+        var rgn = Native.CreateRoundRectRgn(0, 0, pw + 1, ph + 1, corner, corner);
+        Native.SetWindowRgn(hwnd, rgn, true);   // Windows owns the region from here on
     }
 }

@@ -58,6 +58,7 @@
     else if (st.mode === "list") html = listView();
     else { st.mode = "tab"; html = tabView(); }
     root.innerHTML = html;
+    document.body.className = `s-${mood()}`;
     if (st.mode === "list") {
       const input = root.querySelector("input");
       if (input) { input.value = st.filter; input.focus(); input.setSelectionRange(st.filter.length, st.filter.length); }
@@ -68,8 +69,34 @@
     requestAnimationFrame(size);
   }
 
+  // The character: one or two stacked frames, animated in CSS by state.
+  const FRAMES = {
+    idle: '<img src="mascot/idle.webp" alt=""><img class="blink" src="mascot/blink.webp" alt="">',
+    working: '<img class="a" src="mascot/look-left.webp" alt=""><img class="b" src="mascot/look-right.webp" alt="">',
+    asking: '<img src="mascot/asking.webp" alt="">',
+    finished: '<img src="mascot/done.webp" alt="">',
+    failed: '<img src="mascot/error.webp" alt="">',
+    stopped: '<img src="mascot/sleep.webp" alt="">',
+  };
+  const mascot = (status, size) => {
+    const k = FRAMES[status] ? status : "idle";
+    const glow = ["working", "asking", "finished", "failed"].includes(k) ? " glow" : "";
+    return `<span class="m s${size} ${k}${glow}" aria-hidden="true">${FRAMES[k]}</span>`;
+  };
+
+  // The state the whole window glows with: the card's session, else whatever needs you most.
+  function mood() {
+    if (st.mode === "peek" && byId(st.peekId)) return byId(st.peekId).status;
+    if (needsYou().length) return "asking";
+    if (st.sessions.some((s) => s.status === "working")) return "working";
+    return "idle";
+  }
+
   function size() {
-    if (st.mode === "tab") return send({ type: "size", w: 180, h: 30 });
+    if (st.mode === "tab") {
+      const tab = root.querySelector(".tab");
+      return send({ type: "size", w: Math.ceil(tab ? tab.getBoundingClientRect().width : 52), h: 36 });
+    }
     const w = st.mode === "list" ? 440 : 420;
     send({ type: "size", w, h: Math.min(560, Math.ceil(root.scrollHeight)) });
   }
@@ -77,16 +104,16 @@
   function tabView() {
     const n = needsYou().length;
     const working = st.sessions.filter((s) => s.status === "working").length;
-    const dot = n ? "asking" : working ? "working" : "";
-    const label = n ? `<span class="count">${n} 個需要你</span>` : working ? `${working} 個工作中` : "Pebble";
-    return `<div class="tab" data-act="tab"><span class="dot ${dot}"></span>${label}</div>`;
+    const state = n ? "asking" : working ? "working" : "idle";
+    const label = n ? `<span class="count">${n} 個需要你</span>` : working ? `${working} 個工作中` : "";
+    return `<div class="tab${label ? "" : " only"}" data-act="tab">${mascot(state, 26)}${label}</div>`;
   }
 
   function peekView(s) {
     const a = s.ask;
     let body = "";
     if (s.status === "asking" && a) {
-      body += `<div class="what">${esc(a.title)}</div>`;
+      body += `<div class="what asking">${esc(a.title)}</div>`;
       if (a.subject) body += `<div class="subject">${esc(a.subject)}</div>`;
       if (!a.answerable) {
         body += `<div class="note">這個請求要在終端機裡回答。</div>
@@ -100,18 +127,19 @@
         body += `<div class="row-buttons">
           <button class="primary" data-act="allow">允許<kbd>Ctrl+Alt+Y</kbd></button>
           <button class="danger" data-act="deny">拒絕<kbd>Ctrl+Alt+N</kbd></button>
-          <button data-act="open">前往</button></div>`;
+          <button class="icon" data-act="open" aria-label="前往工作階段" title="前往工作階段"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></button></div>`;
       }
       if (st.failed[a.id]) body += `<div class="note">已經在別處回答了，沒有送出。</div>`;
     } else {
       const label = s.status === "failed" ? "結束時出錯了" : s.status === "finished" ? "完成了" : STATUS[s.status];
-      body += `<div class="what" style="color:var(--${s.status === "failed" ? "fail" : "done"})">${esc(label)}</div>`;
+      body += `<div class="what ${s.status === "failed" ? "failed" : "finished"}">${esc(label)}</div>`;
       if (s.lastAssistant) body += `<div class="msg">${esc(s.lastAssistant)}</div>`;
       body += `<div class="row-buttons"><button class="primary" data-act="open">前往<kbd>Ctrl+Alt+Enter</kbd></button>
         <button data-act="away">收起<kbd>Ctrl+Alt+.</kbd></button></div>`;
     }
-    return `<div class="peek"><div class="head"><span class="dot ${s.status}"></span>
-      <span class="title">${esc(s.title || "未命名的工作階段")}</span><span class="proj">${esc(s.project)}</span></div>${body}</div>`;
+    return `<div class="peek"><div class="head">${mascot(s.status, 40)}
+      <div class="names"><span class="title">${esc(s.title || "未命名的工作階段")}</span>
+      <span class="proj">${esc(s.project)}${s.project ? " · " : ""}${ago(s.updated)}</span></div></div>${body}</div>`;
   }
 
   function listView() {
@@ -130,7 +158,7 @@
         const sub = s.status === "asking" && s.ask ? s.ask.title
           : s.status === "working" ? (s.step || "工作中") : (s.lastAssistant || s.lastUser || STATUS[s.status]);
         items += `<div class="item ${idx === st.sel ? "sel" : ""}" data-act="row" data-i="${idx}">
-          <span class="dot ${s.status}"></span>
+          ${mascot(s.status, 30)}
           <div class="body"><div class="t">${esc(s.title || "未命名的工作階段")}</div>
           <div class="s">${esc(s.project ? s.project + " · " : "")}${esc(sub)}</div></div>
           <span class="age">${ago(s.updated)}</span></div>`;

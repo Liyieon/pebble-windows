@@ -1,56 +1,88 @@
 :root {
-  --bg: #16171a; --card: #1f2125; --line: #2c2f35; --text: #e8e9ec; --dim: #9a9ea8;
+  --bg0: #0f1013; --bg1: #17181c; --bg2: #2a2d33; --card: rgba(255,255,255,.05); --line: rgba(255,255,255,.09);
+  --text: #e8e9ec; --dim: #9aa0aa;
   --work: #5aa9ff; --ask: #ffb547; --done: #4cd08a; --stop: #8a8f99; --fail: #ff6b6b;
+  --tint: transparent; --glow: .18;
   font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", sans-serif;
-  font-size: 13px; color: var(--text); background: var(--bg);
+  font-size: 13px; color: var(--text);
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; overflow: hidden; user-select: none; }
-button { font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--card);
-  border-radius: 7px; padding: 5px 10px; }
-button:hover { border-color: #4a4f58; }
-button.primary { background: #2d5fa8; border-color: #2d5fa8; }
-button.danger { background: transparent; }
-kbd { font: 11px ui-monospace, Consolas, monospace; color: var(--dim); margin-left: 4px; }
+html, body { margin: 0; padding: 0; overflow: hidden; user-select: none; min-height: 100vh; }
+/* Dark gradient, a faint glow in the state's colour from the character's corner, and fine grain over it all. */
+body {
+  background:
+    radial-gradient(90% 140% at 6% 0%, color-mix(in srgb, var(--tint) calc(var(--glow) * 100%), transparent) 0%, transparent 60%),
+    radial-gradient(120% 160% at 18% 0%, var(--bg2) 0%, var(--bg1) 55%, var(--bg0) 100%);
+  transition: background .6s ease;
+}
+body::after {
+  content: ""; position: fixed; inset: 0; pointer-events: none;
+  background: url("noise.png"); opacity: .07; mix-blend-mode: overlay;
+}
+body.s-working { --tint: var(--work); }
+body.s-asking { --tint: var(--ask); }
+body.s-finished { --tint: var(--done); }
+body.s-failed { --tint: var(--fail); }
+
+button { font: inherit; color: inherit; cursor: pointer; border: 1px solid rgba(255,255,255,.14); background: transparent;
+  border-radius: 12px; padding: 0 14px; height: 38px; white-space: nowrap; }
+button.icon { flex: none !important; width: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+button:hover { background: rgba(255,255,255,.06); }
+button.primary { background: #e8e9ec; color: #111; border-color: #e8e9ec; font-weight: 600; }
+button.primary:hover { background: #fff; }
+button.primary kbd { color: #555; }
+kbd { font: 11px "Cascadia Code", Consolas, monospace; color: #8c919b; margin-left: 6px; }
+
+/* the character: stacked frames, animated per state */
+.m { position: relative; flex: none; display: inline-block; }
+.m.s26 { width: 26px; height: 26px; } .m.s30 { width: 30px; height: 30px; } .m.s40 { width: 40px; height: 40px; }
+.m img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.m.glow { filter: drop-shadow(0 0 4px var(--mc)); }
+.m.working { --mc: var(--work); } .m.asking { --mc: var(--ask); } .m.finished { --mc: var(--done); } .m.failed { --mc: var(--fail); }
+@keyframes show { 0%, 93%, 100% { opacity: 0 } 95%, 98% { opacity: 1 } }
+.m .blink { opacity: 0; animation: show 5s infinite; }
+@keyframes ab { 0%, 45% { opacity: 1 } 50%, 95% { opacity: 0 } 100% { opacity: 1 } }
+.m .a { animation: ab 2.4s infinite; } .m .b { animation: ab 2.4s infinite reverse; }
+@keyframes hop { 0%, 70%, 100% { transform: translateY(0) } 80% { transform: translateY(-10%) } 90% { transform: translateY(0) } }
+@keyframes lean { 0%, 100% { transform: rotate(0) } 50% { transform: rotate(-4deg) translateY(-3%) } }
+.m.finished { animation: hop 2.2s ease-out infinite; } .m.asking { animation: lean 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .m, .m img { animation: none !important; } .m .blink, .m .b { opacity: 0; } }
 
 /* collapsed tab */
-.tab { height: 30px; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--dim); }
+.tab { height: 36px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px 0 6px; white-space: nowrap; color: var(--dim); }
+.tab.only { padding: 0 13px; }
 .tab .count { color: var(--ask); font-weight: 600; }
 
-.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--stop); }
-.dot.working { background: var(--work); animation: pulse 1.4s ease-in-out infinite; }
-.dot.asking { background: var(--ask); }
-.dot.finished { background: var(--done); }
-.dot.failed { background: var(--fail); }
-@keyframes pulse { 50% { opacity: .35; } }
-
 /* peek card */
-.peek { padding: 12px 14px 12px; }
-.peek .head { display: flex; align-items: center; gap: 8px; }
-.peek .title { font-weight: 600; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.peek { padding: 14px 16px 16px; }
+.peek .head { display: flex; align-items: center; gap: 10px; }
+.peek .names { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.peek .title { font-weight: 600; font-size: 14px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .peek .proj { color: var(--dim); font-size: 12px; }
-.peek .what { margin: 8px 0 2px; color: var(--ask); font-weight: 600; }
-.peek .subject { font: 12px ui-monospace, Consolas, monospace; background: var(--card); border: 1px solid var(--line);
-  border-radius: 6px; padding: 6px 8px; margin: 6px 0; max-height: 84px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
-.peek .msg { color: var(--dim); margin: 6px 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.row-buttons { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.peek .what { margin: 10px 0 2px; font-weight: 600; font-size: 14px; }
+.peek .what.asking { color: var(--ask); } .peek .what.finished { color: var(--done); } .peek .what.failed { color: var(--fail); }
+.peek .subject { font: 12px/1.5 "Cascadia Code", Consolas, monospace; background: var(--card); border: 1px solid var(--line);
+  border-radius: 10px; padding: 8px 10px; margin: 8px 0; max-height: 84px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+.peek .msg { color: var(--dim); margin: 6px 0; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.row-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.row-buttons button { flex: 1; }
 .note { color: var(--dim); font-size: 12px; margin-top: 6px; }
 
 /* list */
-.list { padding: 8px 6px 6px; }
-.list header { display: flex; align-items: center; padding: 2px 8px 6px; color: var(--dim); font-size: 12px; }
-.list header input { flex: 1; background: var(--card); border: 1px solid var(--line); border-radius: 6px; color: var(--text);
-  padding: 5px 8px; font: inherit; outline: none; }
-.group { color: var(--dim); font-size: 11px; padding: 8px 10px 3px; text-transform: none; }
-.item { display: flex; gap: 9px; align-items: flex-start; padding: 7px 10px; border-radius: 8px; cursor: pointer; }
-.item .dot { margin-top: 5px; }
-.item.sel, .item:hover { background: var(--card); }
+.list { padding: 10px 8px 8px; }
+.list header { display: flex; align-items: center; padding: 0 4px 6px; }
+.list header input { flex: 1; background: var(--card); border: 1px solid var(--line); border-radius: 10px; color: var(--text);
+  height: 34px; padding: 0 12px; font: inherit; outline: none; }
+.group { color: #8c919b; font-size: 11px; padding: 10px 12px 4px; }
+.item { display: flex; gap: 10px; align-items: center; padding: 7px 10px; border-radius: 12px; cursor: pointer; }
+.item.sel, .item:hover { background: rgba(255,255,255,.06); }
 .item .body { flex: 1; min-width: 0; }
-.item .t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.item .t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
 .item .s { color: var(--dim); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.item .age { color: var(--dim); font-size: 11px; flex: none; margin-top: 2px; }
+.item .age { color: #8c919b; font-size: 11px; flex: none; }
 .scroll { max-height: 440px; overflow-y: auto; }
 .empty { color: var(--dim); padding: 18px; text-align: center; }
-.banner { margin: 6px 8px 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; color: var(--dim); font-size: 12px;
+.banner { margin: 6px 4px 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; color: var(--dim); font-size: 12px;
   display: flex; gap: 8px; align-items: center; }
 .banner span { flex: 1; }
+.banner button { height: 30px; flex: none; }
