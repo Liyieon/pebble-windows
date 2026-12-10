@@ -37,18 +37,19 @@ public partial class PillWindow : Window
             source.AddHook(WndProc);
             var ex = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
             Native.SetWindowLong(hwnd, Native.GWL_EXSTYLE, ex | Native.WS_EX_TOOLWINDOW);
-            Clip(Width, Height);
             Native.RegisterHotKey(hwnd, HkList, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_NOREPEAT, 0x50); // P
         };
         Deactivated += (_, _) => Post(new JsonObject { ["type"] = "blur" });
         Loaded += async (_, _) => await StartWeb();
-        Place(52, 36);
+        Place(72, 54);
     }
 
     async Task StartWeb()
     {
         var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Pebble", "WebView2");
         var env = await CoreWebView2Environment.CreateAsync(null, data);
+        // Clear background: the page draws only the panel, so the character can sit over its edge.
+        Web.DefaultBackgroundColor = System.Drawing.Color.Transparent;
         await Web.EnsureCoreWebView2Async(env);
         var core = Web.CoreWebView2;
         core.Settings.AreDefaultContextMenusEnabled = false;
@@ -113,7 +114,7 @@ public partial class PillWindow : Window
         switch (S("type"))
         {
             case "size":
-                Place(m["w"]?.GetValue<double>() ?? 52, m["h"]?.GetValue<double>() ?? 36);
+                Place(m["w"]?.GetValue<double>() ?? 72, m["h"]?.GetValue<double>() ?? 54);
                 break;
             case "answer":
                 var ok = app.Answer(S("askId"), S("choice"));
@@ -171,19 +172,6 @@ public partial class PillWindow : Window
         var area = SystemParameters.WorkArea;
         Width = w; Height = h;
         Left = area.Left + (area.Width - w) / 2;
-        Top = area.Top + 6;
-        Clip(w, h);
-    }
-
-    /// <summary>Cuts the window to the pill's shape: fully round when it is a tab, 22 px corners when it is a card.
-    /// A WebView2 window can't be transparent, so the shape comes from a window region.</summary>
-    void Clip(double w, double h)
-    {
-        if (hwnd == IntPtr.Zero) return;
-        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
-        int pw = (int)Math.Round(w * dpi.DpiScaleX), ph = (int)Math.Round(h * dpi.DpiScaleY);
-        int corner = (int)Math.Round((h <= 40 ? h : 44) * dpi.DpiScaleX);
-        var rgn = Native.CreateRoundRectRgn(0, 0, pw + 1, ph + 1, corner, corner);
-        Native.SetWindowRgn(hwnd, rgn, true);   // Windows owns the region from here on
+        Top = area.Top;
     }
 }
