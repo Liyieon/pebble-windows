@@ -166,9 +166,8 @@ public class HookInstallerTests
         var path = Path.Combine(dir.FullName, "settings.json");
         File.WriteAllText(path, """
         {
-          // a comment
           "model": "opus",
-          "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "say done" } ] } ] },
+          "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "say done" } ] } ] }
         }
         """);
         HookInstaller.Install(path, @"C:\Program Files\Pebble\pebble-hook.exe");
@@ -188,6 +187,45 @@ public class HookInstallerTests
         var after = JsonNode.Parse(File.ReadAllText(path))!;
         Assert.Single(after["hooks"]!["Stop"]!.AsArray());
         Assert.Null(after["hooks"]!["PermissionRequest"]);
+    }
+}
+
+public class SafetyTests
+{
+    [Fact]
+    public void AFileWithCommentsIsNeverRewritten()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(dir.FullName, "settings.json");
+        var text = "{\n  // mine\n  \"model\": \"opus\"\n}";
+        File.WriteAllText(path, text);
+        Assert.Throws<InvalidOperationException>(() => HookInstaller.Install(path, @"C:\x\pebble-hook.exe"));
+        Assert.Equal(text, File.ReadAllText(path));
+        Assert.False(File.Exists(path + ".before-pebble"));
+    }
+
+    [Fact]
+    public void UninstallKeepsSomeoneElsesCommandInTheSameGroup()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(dir.FullName, "settings.json");
+        File.WriteAllText(path, """{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"notify.exe"},{"type":"command","command":"\"C:/p/pebble-hook.exe\" claude Stop"}]}]}}""");
+        HookInstaller.Uninstall(path);
+        var stop = JsonNode.Parse(File.ReadAllText(path))!["hooks"]!["Stop"]!.AsArray();
+        Assert.Single(stop);
+        Assert.Equal("notify.exe", stop[0]!["hooks"]![0]!["command"]!.GetValue<string>());
+        Assert.Single(stop[0]!["hooks"]!.AsArray());
+        Assert.True(File.Exists(path + ".pebble-previous"));
+    }
+
+    [Fact]
+    public void OnlyPlainIdsAreLaunched()
+    {
+        Assert.True(SessionScanner.IsSafeId("0b6f3c1e-8f2a-4c55-9d1e-123456789abc"));
+        Assert.False(SessionScanner.IsSafeId("abc & del C:\\x"));
+        Assert.False(SessionScanner.IsSafeId("abc; calc"));
+        Assert.False(SessionScanner.IsSafeId(""));
+        Assert.False(SessionScanner.IsSafeId(null));
     }
 }
 

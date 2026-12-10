@@ -139,7 +139,7 @@
     }
     const banner = st.hooks ? "" : `<div class="banner"><span>開啟即時狀態後，Claude Code 一完成或需要你同意就會通知，也能直接在這裡允許。</span>
       <button class="primary" data-act="hooks">開啟</button></div>`;
-    return `<div class="list"><header><input placeholder="輸入文字篩選…  ↑↓ 選擇 · Enter 前往 · A/D 允許/拒絕 · Esc 關閉"></header>
+    return `<div class="list"><header><input placeholder="輸入文字篩選…  ↑↓ 選擇 · Enter 開啟 · Esc 關閉"></header>
       ${banner}<div class="scroll">${items || `<div class="empty">最近兩週沒有 Claude Code 工作階段。</div>`}</div></div>`;
   }
 
@@ -175,8 +175,11 @@
       if (e.key === "ArrowDown") { st.sel = Math.min(rows.length - 1, st.sel + 1); e.preventDefault(); return render(); }
       if (e.key === "ArrowUp") { st.sel = Math.max(0, st.sel - 1); e.preventDefault(); return render(); }
       const s = rows[st.sel];
-      if (e.key === "Enter" && s) { send({ type: "open", sessionId: s.id }); return setMode("tab"); }
-      if (!st.filter && s && s.ask && (e.key === "a" || e.key === "d")) { e.preventDefault(); return answer(s, e.key === "a" ? "allow" : "deny"); }
+      if (e.key === "Enter" && s) {
+        // A request opens its card, where you allow or deny on purpose; anything else opens the session.
+        if (s.status === "asking" && s.ask) return peek(s.id);
+        send({ type: "open", sessionId: s.id }); return setMode("tab");
+      }
     }
     if (st.mode === "peek") {
       const s = byId(st.peekId);

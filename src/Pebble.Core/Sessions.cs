@@ -58,6 +58,11 @@ public sealed class Live
 
 public static class SessionScanner
 {
+    /// <summary>A session id safe to pass on a command line: letters, digits, '-' and '_' only (Claude Code uses UUIDs).
+    /// Anything else could be read by cmd.exe or wt.exe as a second command, so it is never launched.</summary>
+    public static bool IsSafeId(string? id) =>
+        !string.IsNullOrEmpty(id) && id.Length <= 100 && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
     public static int MaxAgeDays = 14;
     public static TimeSpan WorkingFor = TimeSpan.FromMinutes(10);
 

@@ -9,7 +9,7 @@ static class Jumper
 {
     public static void Open(Session s)
     {
-        if (s.DesktopId is { } desk)
+        if (s.DesktopId is { } desk && SessionScanner.IsSafeId(desk))
         {
             Shell($"claude://code/continue?session={Uri.EscapeDataString(desk)}");
             return;
@@ -43,6 +43,7 @@ static class Jumper
     /// <summary>A session no one runs: open it again where it last ran (`claude --resume`), in Windows Terminal when there is one.</summary>
     static void Resume(Session s)
     {
+        if (!SessionScanner.IsSafeId(s.Id)) return;
         var cwd = s.Cwd is { Length: > 0 } c && Directory.Exists(c) ? c : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         try
         {

@@ -27,7 +27,7 @@ public static class HookInstaller
 
     public static bool IsOurs(JsonNode? group) =>
         group is JsonObject g && g["hooks"] is JsonArray hs &&
-        hs.OfType<JsonObject>().Any(h => (h["command"]?.GetValue<string>() ?? "").Contains(Marker, StringComparison.OrdinalIgnoreCase));
+        hs.Any(IsOurCommand);
 
     public static bool IsInstalled(string settingsPath)
     {
@@ -50,20 +50,34 @@ public static class HookInstaller
         }
     });
 
+    /// <summary>Takes out only Pebble's own commands. Anyone else's hooks, even in the same group, stay as they were.</summary>
     public static void Uninstall(string settingsPath) => Edit(settingsPath, hooks =>
     {
         foreach (var (ev, node) in hooks.ToList())
         {
             if (node is not JsonArray list) continue;
-            var kept = new JsonArray(list.Where(g => !IsOurs(g)).Select(g => g?.DeepClone()).ToArray());
+            var kept = new JsonArray();
+            foreach (var g in list)
+            {
+                if (!IsOurs(g)) { kept.Add(g?.DeepClone()); continue; }
+                var group = (JsonObject)g!.DeepClone();
+                var handlers = new JsonArray(((JsonArray)group["hooks"]!).Where(h => !IsOurCommand(h)).Select(h => h?.DeepClone()).ToArray());
+                if (handlers.Count == 0) continue;
+                group["hooks"] = handlers;
+                kept.Add(group);
+            }
             if (kept.Count == 0) hooks.Remove(ev); else hooks[ev] = kept;
         }
     });
 
+    static bool IsOurCommand(JsonNode? h) =>
+        h is JsonObject o && (o["command"] is JsonValue v && v.TryGetValue<string>(out var c) ? c : "").Contains(Marker, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Strict JSON only. A file with comments would lose them when written back, so it is read but never edited.</summary>
     static JsonObject? Read(string path)
     {
         if (!File.Exists(path)) return null;
-        try { return JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject; }
+        try { return JsonNode.Parse(File.ReadAllText(path)) as JsonObject; }
         catch (JsonException) { return null; }
     }
 
@@ -72,9 +86,13 @@ public static class HookInstaller
         JsonObject root;
         if (File.Exists(path))
         {
-            root = Read(path) ?? throw new InvalidOperationException($"{path} 不是有效的 JSON，Pebble 不會動它。");
-            var backup = path + ".before-pebble";
-            if (!File.Exists(backup)) File.Copy(path, backup);
+            root = Read(path) ?? throw new InvalidOperationException(
+                $"{path} 不是標準 JSON（可能有註解或格式錯誤），Pebble 不會修改它。請手動加入 hooks，或先整理這個檔案。");
+            // The first backup is kept for good (the file as it was before Pebble ever touched it);
+            // every edit also leaves the version just before it.
+            var first = path + ".before-pebble";
+            if (!File.Exists(first)) File.Copy(path, first);
+            File.Copy(path, path + ".pebble-previous", overwrite: true);
         }
         else
         {

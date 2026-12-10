@@ -24,7 +24,7 @@
 | 允許／拒絕（膠囊顯示請求時） | `Ctrl+Alt+Y` / `Ctrl+Alt+N` |
 | 前往該工作階段 | `Ctrl+Alt+Enter` |
 | 收起 | `Ctrl+Alt+.` 或 `Esc` |
-| 清單中：選擇、前往、允許／拒絕 | `↑` `↓`、`Enter`、`A` / `D` |
+| 清單中：選擇、開啟 | `↑` `↓`、`Enter`（需要你的項目會打開它的卡片，在卡片上才允許／拒絕）|
 
 ## 跟 Mac 版的對應
 
@@ -70,6 +70,26 @@ dotnet publish src/Pebble  -c Release -r win-x64 --self-contained -p:PublishSing
 | `src/PebbleHook` | `pebble-hook.exe`，Claude Code 的 hook 呼叫它，把事件轉給 Pebble |
 | `tests/` | xUnit 測試 |
 
+## 會動到電腦的哪些地方
+
+Pebble 不會刪除或修改你的專案檔案，對話紀錄只讀不寫。它會碰到的只有：
+
+| 位置 | 做什麼 | 什麼時候 |
+|---|---|---|
+| `%USERPROFILE%\.claude\projects\*.jsonl`、`%APPDATA%\Claude\claude-code-sessions` | 只讀取 | 開著時每 2 秒 |
+| `%APPDATA%\Pebble\server.json` | 寫入連接埠與密鑰，結束時刪掉 | 啟動／結束 |
+| `%LOCALAPPDATA%\Pebble\WebView2` | 介面的瀏覽器快取 | 啟動 |
+| `%USERPROFILE%\.claude\settings.json` | 加入或移除 Pebble 的 hooks；其他設定和別人的 hooks 保持不變。第一次改之前備份成 `settings.json.before-pebble`，每次改之前另存 `settings.json.pebble-previous`。檔案有註解或格式不標準時不會改 | 只有你在系統匣勾選「即時狀態」時 |
+| 登錄檔 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `Pebble` 值 | 開機啟動 | 只有你勾選「開機時啟動」時 |
+| 網路 | 只聽本機 `127.0.0.1`，需要密鑰，外部連不進來；不會連上網 | 開著時 |
+| 開啟程式 | `claude://` 連結、把終端機視窗叫到前面，或用 Windows Terminal 執行 `claude --resume <id>` | 只有你按「前往」時 |
+
+允許／拒絕只會送給 Claude 桌面版的請求，而且要你按按鈕或 `Ctrl+Alt+Y`／`Ctrl+Alt+N`。
+
 ## 移除
 
-系統匣 → 取消勾選「即時狀態」（會從 `settings.json` 拿掉 Pebble 的項目）→ 結束。設定都在 `%APPDATA%\Pebble` 與 `%LOCALAPPDATA%\Pebble`。
+1. 系統匣 → 取消勾選「即時狀態」（只拿掉 Pebble 的 hooks）與「開機時啟動」。
+2. 系統匣 → 結束。
+3. 刪掉解壓縮的資料夾，以及 `%APPDATA%\Pebble`、`%LOCALAPPDATA%\Pebble`。
+
+**請先做第 1 步再搬動或刪除 Pebble 資料夾**：hooks 記的是 `pebble-hook.exe` 的位置，找不到它時 Claude Code 會顯示 hook 錯誤（不影響工作）。真的出問題時，可以把 `settings.json.before-pebble` 改回 `settings.json` 還原。

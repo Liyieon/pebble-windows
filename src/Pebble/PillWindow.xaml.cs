@@ -55,7 +55,11 @@ public partial class PillWindow : Window
         core.Settings.IsZoomControlEnabled = false;
         core.Settings.AreDevToolsEnabled = Environment.GetEnvironmentVariable("PEBBLE_DEVTOOLS") is not null;
         core.SetVirtualHostNameToFolderMapping("pebble.local", Path.Combine(AppContext.BaseDirectory, "ui"), CoreWebView2HostResourceAccessKind.Deny);
-        core.WebMessageReceived += (_, e) => OnMessage(e.WebMessageAsJson);
+        core.WebMessageReceived += (_, e) => { if (e.Source.StartsWith("https://pebble.local/")) OnMessage(e.WebMessageAsJson); };
+        // The pill only ever shows its own page: no other site, no new windows, no downloads.
+        core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith("https://pebble.local/")) e.Cancel = true; };
+        core.NewWindowRequested += (_, e) => e.Handled = true;
+        core.DownloadStarting += (_, e) => e.Cancel = true;
         core.NavigationCompleted += (_, _) => { ready = true; ShowSnapshot(last, lastHooks); };
         core.Navigate("https://pebble.local/index.html");
     }
