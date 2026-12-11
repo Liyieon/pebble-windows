@@ -8,7 +8,9 @@
   const root = document.getElementById("root");
   // The opaque window (PCs where a clear one fails) draws the panel edge to edge; the character stays inside it.
   const opaque = location.search.includes("opaque");
-  const still = () => opaque || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // The opaque window is cut to shape by Windows, so its size jumps; the content still fades and hops in.
+  const still = () => opaque || reduced();
 
   const st = {
     sessions: [], hooks: true, now: Date.now(), chatty: true,
@@ -89,7 +91,7 @@
     else if (st.mode === "list") html = listView();
     else { st.mode = "tab"; html = tabView(); }
     root.innerHTML = html;
-    root.className = changed && !still() ? `enter enter-${st.mode}` : "";
+    root.className = changed && !reduced() ? `enter enter-${st.mode}` : "";
     if (st.sayNew) { root.classList.add("say-new"); st.sayNew = false; }
     document.body.className = `s-${mood()}${opaque ? " opaque" : ""}`;
 

@@ -46,8 +46,8 @@ public partial class App : Application
     }
 
     // ---------- the pill: clear window if it works on this PC, else the opaque one ----------
-    static string ClearTrial => Path.Combine(Paths.Dir, "clear-window.trying");
-    static string ClearOff => Path.Combine(Paths.Dir, "clear-window.off");
+    static string ClearTrial => Path.Combine(Paths.Dir, "clear-window-2.trying");
+    static string ClearOff => Path.Combine(Paths.Dir, "clear-window-2.off");
 
     void OpenPill()
     {
