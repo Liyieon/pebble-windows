@@ -141,6 +141,17 @@ public partial class App : Application
         return ok;
     }
 
+    /// <summary>Your answers to Claude's questions: each question's text to the label(s) you picked or what you typed.</summary>
+    public bool AnswerQuestions(string askId, IDictionary<string, string> answers)
+    {
+        var ask = store?.FindAsk(askId);
+        if (ask is null || server is null || ask.Kind != AskKind.Question) return false;
+        var ok = server.Answer(askId, ask.ReplyAnswers(answers));
+        store!.Settle(askId);
+        Refresh();
+        return ok;
+    }
+
     public void SetHooks(bool on)
     {
         try

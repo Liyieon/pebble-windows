@@ -4,7 +4,11 @@ namespace Pebble.Core;
 
 public enum AskKind { Permission, Question, Plan }
 
-public sealed record Question(string Text, string Header, IReadOnlyList<string> Options, bool MultiSelect);
+public sealed record Question(string Text, string Header, IReadOnlyList<string> Options, bool MultiSelect)
+{
+    /// <summary>Each option's description, in the same order as Options ("" when it has none).</summary>
+    public IReadOnlyList<string> Notes { get; init; } = Array.Empty<string>();
+}
 
 /// <summary>What the agent is asking for, put in words for the pill. Ported from Perch's Ask.</summary>
 public sealed record Ask(string Id, string Agent, string Tool, AskKind Kind, string Title, string Subject,
@@ -21,10 +25,11 @@ public sealed record Ask(string Id, string Agent, string Tool, AskKind Kind, str
         {
             foreach (var q in qs.OfType<JsonObject>())
             {
-                var opts = (q["options"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
-                    .Select(x => x["label"]?.GetValue<string>() ?? "").Where(x => x != "").ToList();
-                questions.Add(new Question(q["question"]?.GetValue<string>() ?? "", q["header"]?.GetValue<string>() ?? "",
-                    opts, q["multiSelect"]?.GetValue<bool>() ?? false));
+                var items = (q["options"] as JsonArray ?? new JsonArray()).OfType<JsonObject>()
+                    .Select(x => (label: Str(x["label"]), note: Str(x["description"]))).Where(x => x.label != "").ToList();
+                questions.Add(new Question(Str(q["question"]), Str(q["header"]), items.Select(x => x.label).ToList(),
+                    q["multiSelect"] is JsonValue m && m.TryGetValue<bool>(out var multi) && multi)
+                    { Notes = items.Select(x => x.note).ToList() });
             }
         }
         var kind = tool == "AskUserQuestion" ? AskKind.Question : tool == "ExitPlanMode" ? AskKind.Plan : AskKind.Permission;
@@ -39,6 +44,8 @@ public sealed record Ask(string Id, string Agent, string Tool, AskKind Kind, str
         if (kind == AskKind.Question && questions.Count > 0) subject = questions[0].Text;
         return new Ask(id, agent, tool, kind, title, subject, questions, input.ToJsonString(), viaPreToolUse);
     }
+
+    static string Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
 
     /// <summary>The action and its subject: "執行指令" / the command.</summary>
     public static (string Verb, string Subject) Describe(string tool, JsonObject input)
@@ -76,9 +83,11 @@ public sealed record Ask(string Id, string Agent, string Tool, AskKind Kind, str
         return s.Length <= max ? s : s[..(max - 1)] + "…";
     }
 
-    /// <summary>The hook reply. choice: "allow", "deny", or for a single question an option label.</summary>
+    /// <summary>The hook reply. choice: "allow", "deny", "pass" (no decision: the app shows its own prompt again), or for a
+    /// single question an option label.</summary>
     public string Reply(string choice)
     {
+        if (choice == "pass") return "";
         if (Kind == AskKind.Question && Questions.Count > 0 && choice != "deny")
             return ReplyAnswers(new Dictionary<string, string> { [Questions[0].Text] = choice });
         JsonObject decision = choice == "allow"

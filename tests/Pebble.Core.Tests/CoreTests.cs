@@ -58,6 +58,20 @@ public class HookEventTests
         Assert.Equal("allow", p["permissionDecision"]!.GetValue<string>());
         Assert.Equal("Postgres", p["updatedInput"]!["answers"]!["Which DB?"]!.GetValue<string>());
     }
+
+    [Fact]
+    public void SeveralQuestionsWithNotesAndHandBack()
+    {
+        var body = """{"session_id":"s","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which DB?","header":"DB","multiSelect":false,"options":[{"label":"Postgres","description":"full"},{"label":"SQLite"}]},{"question":"Features?","header":"F","multiSelect":true,"options":[{"label":"Login"},{"label":"Search"}]}]}}""";
+        var a = HookEvent.Parse("claude", "PermissionRequest", body, "r", T)!.Ask!;
+        Assert.Equal(2, a.Questions.Count);
+        Assert.Equal(new[] { "full", "" }, a.Questions[0].Notes);
+        Assert.True(a.Questions[1].MultiSelect);
+        var r = JsonNode.Parse(a.ReplyAnswers(new Dictionary<string, string> { ["Which DB?"] = "SQLite", ["Features?"] = "Login, Search" }))!;
+        var answers = r["hookSpecificOutput"]!["decision"]!["updatedInput"]!["answers"]!;
+        Assert.Equal("Login, Search", answers["Features?"]!.GetValue<string>());
+        Assert.Equal("", a.Reply("pass"));
+    }
 }
 
 public class LiveTests

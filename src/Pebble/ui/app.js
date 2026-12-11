@@ -18,6 +18,7 @@
     hover: false, leaveTimer: 0, peekTimer: 0, failed: {},
     composeId: null, draft: "", composeNote: "", via: (() => { try { return localStorage.getItem("via") || "desktop"; } catch { return "desktop"; } })(),
     say: null, sayNew: false, sayTimer: 0, nextSay: 0,
+    qa: { askId: null, picks: {}, other: {} },
   };
 
   const STATUS = { working: "工作中", asking: "需要你", finished: "完成", stopped: "已停止", failed: "出錯了" };
@@ -187,15 +188,13 @@
     let body = "";
     if (s.status === "asking" && a) {
       body += `<div class="what asking">${esc(a.title)}</div>`;
-      if (a.subject) body += `<div class="subject">${esc(a.subject)}</div>`;
+      if (a.subject && a.kind !== "question") body += `<div class="subject">${esc(a.subject)}</div>`;
       if (!a.answerable) {
         body += `<div class="note">這個請求要在終端機裡回答。</div>
           <div class="row-buttons"><button class="primary" data-act="open">前往<kbd>Ctrl+Alt+Enter</kbd></button>
           <button data-act="away">稍後<kbd>Ctrl+Alt+.</kbd></button></div>`;
-      } else if (a.options && a.options.length) {
-        body += `<div class="row-buttons">${a.options.slice(0, 4).map((o, i) =>
-          `<button data-act="choose" data-choice="${esc(o)}">${i + 1}. ${esc(o)}</button>`).join("")}</div>
-          <div class="row-buttons"><button data-act="open">前往</button><button data-act="away">稍後</button></div>`;
+      } else if (a.kind === "question" && a.questions && a.questions.length) {
+        body += questionForm(a);
       } else {
         body += `<div class="row-buttons">
           <button class="primary" data-act="allow">允許<kbd>Ctrl+Alt+Y</kbd></button>
@@ -212,6 +211,52 @@
         ${reply}<button data-act="away">收起<kbd>Ctrl+Alt+.</kbd></button></div>`;
     }
     return card(s, s.status, body);
+  }
+
+  // Claude's questions with their options. One question with one answer: a tap answers. Otherwise pick, then send.
+  function questionForm(a) {
+    if (st.qa.askId !== a.id) st.qa = { askId: a.id, picks: {}, other: {} };
+    const quick = a.questions.length === 1 && !a.questions[0].multiSelect;
+    let html = `<div class="qs">`;
+    a.questions.forEach((q, qi) => {
+      const picked = st.qa.picks[qi] || [];
+      html += `<div class="q">${q.header ? `<div class="qh">${esc(q.header)}${q.multiSelect ? " · 可複選" : ""}</div>` : ""}
+        <div class="qt">${esc(q.text)}</div><div class="opts">`;
+      q.options.forEach((o, oi) => {
+        const note = (q.notes || [])[oi] || "";
+        html += `<button class="opt${picked.includes(oi) ? " on" : ""}" data-act="pick" data-q="${qi}" data-o="${oi}">
+          <span class="ol">${quick && oi < 9 ? `<kbd>${oi + 1}</kbd>` : ""}${esc(o)}</span>${note ? `<span class="on-note">${esc(note)}</span>` : ""}</button>`;
+      });
+      html += `</div><input class="other" data-q="${qi}" maxlength="2000" placeholder="其他，自己輸入…" value="${esc(st.qa.other[qi] || "")}"></div>`;
+    });
+    html += `</div>`;
+    const ready = a.questions.every((q, qi) => (st.qa.picks[qi] || []).length || (st.qa.other[qi] || "").trim());
+    html += `<div class="row-buttons">${quick ? "" : `<button class="primary" data-act="answers"${ready ? "" : " disabled"}>送出回答</button>`}
+      <button data-act="pass" title="把問題交回 Claude，在它的視窗裡回答">在 Claude 裡回答</button>
+      <button class="icon" data-act="open" aria-label="前往工作階段" title="前往工作階段">${goIcon}</button></div>`;
+    return html;
+  }
+
+  function answersOf(a) {
+    const out = {};
+    a.questions.forEach((q, qi) => {
+      const labels = (st.qa.picks[qi] || []).map((oi) => q.options[oi]);
+      const typed = (st.qa.other[qi] || "").trim();
+      if (typed) q.multiSelect ? labels.push(typed) : labels.splice(0, labels.length, typed);
+      out[q.text] = labels.join(", ");
+    });
+    return out;
+  }
+
+  function pick(s, qi, oi) {
+    const a = s && s.ask;
+    if (!a || !a.questions || !a.questions[qi]) return;
+    const q = a.questions[qi];
+    if (a.questions.length === 1 && !q.multiSelect) return answer(s, q.options[oi]);
+    const cur = st.qa.picks[qi] || [];
+    st.qa.picks[qi] = q.multiSelect ? (cur.includes(oi) ? cur.filter((x) => x !== oi) : [...cur, oi]) : [oi];
+    if (!q.multiSelect) st.qa.other[qi] = "";
+    render();
   }
 
   function composeView(s) {
@@ -330,6 +375,12 @@
     }
     if (act === "allow" || act === "deny") return answer(s, act);
     if (act === "choose") return answer(s, el.dataset.choice);
+    if (act === "pick") return pick(s, +el.dataset.q, +el.dataset.o);
+    if (act === "pass") return s && s.ask && send({ type: "answer", askId: s.ask.id, choice: "pass" });
+    if (act === "answers") {
+      if (!s || !s.ask || !s.ask.answerable) return;
+      return send({ type: "answer", askId: s.ask.id, answers: answersOf(s.ask) });
+    }
     if (act === "open" && s) { send({ type: "open", sessionId: s.id }); return setMode("tab"); }
     if (act === "away") return setMode("tab");
     if (act === "hooks") return send({ type: "hooks", on: true });
@@ -356,6 +407,16 @@
   root.addEventListener("input", (e) => {
     if (e.target.tagName === "INPUT") { st.filter = e.target.value; st.sel = 0; render(); }
     if (e.target.tagName === "TEXTAREA") st.draft = e.target.value;
+    if (e.target.classList.contains("other")) {
+      const qi = +e.target.dataset.q;
+      st.qa.other[qi] = e.target.value;
+      const s = byId(st.peekId), q = s && s.ask && s.ask.questions[qi];
+      if (q && !q.multiSelect && e.target.value.trim() && (st.qa.picks[qi] || []).length) st.qa.picks[qi] = [];
+      // Refresh the buttons without rebuilding the box you are typing in.
+      root.querySelectorAll(`.opt[data-q="${qi}"]`).forEach((b) => { if (q && !q.multiSelect) b.classList.remove("on"); });
+      const btn = root.querySelector('[data-act="answers"]');
+      if (btn && s) btn.disabled = !s.ask.questions.every((x, i) => (st.qa.picks[i] || []).length || (st.qa.other[i] || "").trim());
+    }
   });
 
   document.addEventListener("keydown", (e) => {
@@ -378,7 +439,17 @@
     }
     if (st.mode === "peek") {
       const s = byId(st.peekId);
-      if (s && s.ask && s.ask.options && /^[1-4]$/.test(e.key)) answer(s, s.ask.options[+e.key - 1]);
+      const typing = e.target.tagName === "INPUT";
+      if (typing) {
+        if (e.key === "Enter" && s && s.ask && s.ask.questions) {
+          e.preventDefault();
+          const a = s.ask;
+          if (a.questions.length === 1 && !a.questions[0].multiSelect) { const t = e.target.value.trim(); if (t) answer(s, t); }
+          else root.querySelector('[data-act="answers"]:not([disabled])')?.click();
+        }
+        return;
+      }
+      if (s && s.ask && s.ask.options && /^[1-9]$/.test(e.key) && s.ask.options[+e.key - 1]) answer(s, s.ask.options[+e.key - 1]);
       if (e.key === "Tab" && s && !busy(s)) { e.preventDefault(); return compose(s.id); }
       if (e.key === "Enter" && s) { send({ type: "open", sessionId: s.id }); setMode("tab"); }
     }
@@ -413,6 +484,7 @@
           }
         }
         if (st.mode === "compose") return;   // don't redraw under your typing
+        if (st.mode === "peek" && before && before.ask && before.ask.kind === "question" && byId(before.id)?.status === "asking") return;
         return render();
       }
       case "news":
@@ -439,6 +511,7 @@
       case "key": {
         const s = byId(st.peekId);
         if (st.mode !== "peek" || !s) return;
+        if (m.action === "allow" && s.ask && s.ask.kind === "question") return;
         if (m.action === "allow" || m.action === "deny") return answer(s, m.action);
         if (m.action === "open") { send({ type: "open", sessionId: s.id }); return setMode("tab"); }
         if (m.action === "away") return setMode("tab");

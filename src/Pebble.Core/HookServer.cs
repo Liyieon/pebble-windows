@@ -17,7 +17,7 @@ public sealed class HookServer : IDisposable
     /// the prompt waits for the hook, so holding it would freeze the session: those are answered at once with no decision.</summary>
     public Func<string, bool> Alongside { get; set; } = _ => false;
     /// <summary>How long a PreToolUse question is held before the agent's own prompt is let through.</summary>
-    public TimeSpan QuestionHold { get; set; } = TimeSpan.FromSeconds(75);
+    public TimeSpan QuestionHold { get; set; } = TimeSpan.FromSeconds(120);
 
     readonly TcpListener listener = new(IPAddress.Loopback, 0);
     readonly ConcurrentDictionary<string, TaskCompletionSource<string>> held = new();
@@ -66,7 +66,8 @@ public sealed class HookServer : IDisposable
             var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             held[id] = tcs;
             OnEvent?.Invoke(ev);
-            var limit = ask.ViaPreToolUse ? QuestionHold : TimeSpan.FromHours(1);
+            // A question also waits in the app, which can't take it while we hold it: let it go there after a while.
+            var limit = ask.ViaPreToolUse || ask.Kind == AskKind.Question ? QuestionHold : TimeSpan.FromHours(1);
             var gone = WatchClosed(s);
             var done = await Task.WhenAny(tcs.Task, gone, Task.Delay(limit, stop.Token).ContinueWith(_ => { }));
             if (done == tcs.Task) { await Respond(s, tcs.Task.Result); return; }

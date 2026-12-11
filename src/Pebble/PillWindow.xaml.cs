@@ -115,6 +115,7 @@ public partial class PillWindow : Window
         {
             s.Ask.Id, s.Ask.Kind, s.Ask.Title, s.Ask.Subject, s.Ask.Answerable,
             Options = s.Ask.Questions.Count == 1 && !s.Ask.Questions[0].MultiSelect ? s.Ask.Questions[0].Options : null,
+            Questions = s.Ask.Questions.Select(q => new { q.Text, q.Header, q.Options, q.Notes, q.MultiSelect }),
         },
     };
 
@@ -145,7 +146,10 @@ public partial class PillWindow : Window
                 Place(m["w"]?.GetValue<double>() ?? 72, m["h"]?.GetValue<double>() ?? 54);
                 break;
             case "answer":
-                var ok = app.Answer(S("askId"), S("choice"));
+                var ok = m["answers"] is JsonObject given
+                    ? app.AnswerQuestions(S("askId"), given.Where(kv => kv.Value is JsonValue)
+                        .ToDictionary(kv => kv.Key, kv => kv.Value!.GetValue<string>()))
+                    : app.Answer(S("askId"), S("choice"));
                 Post(new JsonObject { ["type"] = "answered", ["askId"] = S("askId"), ["ok"] = ok });
                 break;
             case "open":
