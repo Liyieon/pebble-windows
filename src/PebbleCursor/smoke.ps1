@@ -27,7 +27,7 @@ Set-Content "$proj\s.jsonl" ($user + "`n" + '{"type":"assistant","message":{"sto
 Set-Content "$proj\s.jsonl" ($user + "`n" + '{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}}'); Start-Sleep -Milliseconds 1700; Shot '7-finished'
 Start-Process $Exe -Wait   # a second start must hand over and end
 $p.Refresh(); if ($p.HasExited) { throw "PebbleCursor ended with $($p.ExitCode)" }
-"memory: $([math]::Round($p.WorkingSet64/1MB)) MB"
+"memory: $([math]::Round($p.WorkingSet64/1MB)) MB, own $([math]::Round($p.PrivateMemorySize64/1MB)) MB"
 Get-Content "$env:APPDATA\PebbleCursor\settings.json"
 Stop-Process -Id $p.Id
 if (Test-Path "$env:APPDATA\PebbleCursor\error.log") { Get-Content "$env:APPDATA\PebbleCursor\error.log"; throw 'error.log was written' }

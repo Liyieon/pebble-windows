@@ -12,7 +12,7 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - run: dotnet test tests/PebbleCursor.Core.Tests -c Release
-      - run: dotnet publish src/PebbleCursor -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish
+      - run: dotnet publish src/PebbleCursor -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o publish
       - uses: actions/upload-artifact@v4
         with:
           name: PebbleCursor-win-x64
@@ -26,3 +26,9 @@ jobs:
         with:
           name: look
           path: look/
+      - if: always()   # TEMPORARY: pictures in the log
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $enc = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | ? MimeType -eq 'image/jpeg'
+          $q = New-Object Drawing.Imaging.EncoderParameters 1; $q.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), 72L
+          Get-ChildItem look\*.png | % { $i = [Drawing.Image]::FromFile($_.FullName); $m = New-Object IO.MemoryStream; $i.Save($m, $enc, $q); $b = [Convert]::ToBase64String($m.ToArray()); $n = $_.BaseName; for ($k=0; $k -lt $b.Length; $k += 4000) { "IMG|$n|" + $b.Substring($k, [math]::Min(4000, $b.Length-$k)) } }
