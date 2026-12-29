@@ -1,0 +1,28 @@
+name: cursor
+on:
+  push:
+    paths: ['src/PebbleCursor*/**', 'src/Pebble.Core/**', 'tests/PebbleCursor*/**', '.github/workflows/cursor.yml']
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet test tests/PebbleCursor.Core.Tests -c Release
+      - run: dotnet publish src/PebbleCursor -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PebbleCursor-win-x64
+          path: publish/
+      - run: |
+          New-Item -ItemType Directory -Force look | Out-Null
+          $s = Start-Process publish\PebbleCursor.exe '--sheet','look\sheet.png' -Wait -PassThru; if ($s.ExitCode) { throw "sheet: $($s.ExitCode)" }
+          ./src/PebbleCursor/smoke.ps1 -Exe publish\PebbleCursor.exe -Out look
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look
+          path: look/
