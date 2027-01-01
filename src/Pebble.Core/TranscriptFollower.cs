@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Pebble.Core;
 
@@ -42,5 +44,19 @@ public sealed class TranscriptFollower(string path)
         if (Value(tail, tail.LastIndexOf(key, StringComparison.Ordinal)) is { } last) return last;
         var head = At(0);
         return Value(head, head.IndexOf(key, StringComparison.Ordinal));
+    }
+
+    /// <summary>The first folder a transcript names, from its first lines. Null when they don't say.</summary>
+    public static string? Folder(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var r = new StreamReader(fs, Encoding.UTF8);
+        for (var i = 0; i < 50 && r.ReadLine() is { } line; i++)
+        {
+            if (!line.Contains("\"cwd\"")) continue;
+            try { if (JsonNode.Parse(line) is JsonObject o && o["cwd"] is JsonValue v && v.TryGetValue(out string? cwd) && cwd.Length > 0) return cwd; }
+            catch (JsonException) { }   // half written
+        }
+        return null;
     }
 }

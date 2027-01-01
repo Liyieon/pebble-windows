@@ -105,14 +105,19 @@ public partial class PillWindow : Window
     {
         last = sessions; lastHooks = hooks; lastUsage = usage;
         if (!ready) return;
+        var day = DateOnly.FromDateTime(DateTime.Now);
         var node = new JsonObject
         {
             ["type"] = "snapshot",
-            ["hooks"] = hooks,
             ["now"] = DateTimeOffset.Now.ToUnixTimeMilliseconds(),
-            ["chatty"] = App.Chatty,
+            ["prefs"] = JsonSerializer.SerializeToNode(new
+            {
+                Hooks = hooks, App.Chatty, Background = App.ShowBackground, App.UsageOnPill, Autostart = Autostart.IsOn,
+                ContextAlert = app.Alerts.Context, app.Alerts.Limit, app.Alerts.Unit,
+            }, Json),
+            ["share"] = app.Alerts.Share(usage.Today),
+            ["alerts"] = JsonSerializer.SerializeToNode(app.Alerts.Pending(day, usage.Today, sessions, app.Prices.Window, DateTimeOffset.Now), Json),
             ["today"] = usage.Today.Tokens > 0 ? JsonSerializer.SerializeToNode(usage.Today, Json) : null,
-            ["usageOnPill"] = App.UsageOnPill,
             ["sessions"] = JsonSerializer.SerializeToNode(sessions.Take(40).Select(s => View(s, usage)), Json),
         };
         Post(node);
@@ -138,12 +143,31 @@ public partial class PillWindow : Window
     public void Announce(string sessionId, string? askId) =>
         Post(new JsonObject { ["type"] = "news", ["sessionId"] = sessionId, ["askId"] = askId });
 
-    public void SetChatty(bool on) => Post(new JsonObject { ["type"] = "chatty", ["on"] = on });
-
     public void Toggle()
     {
         Activate();
         Post(new JsonObject { ["type"] = "toggle" });
+    }
+
+    /// <summary>Opens "usage" or "settings".</summary>
+    public void Open(string page)
+    {
+        Activate();
+        Post(new JsonObject { ["type"] = "show", ["page"] = page });
+    }
+
+    async void SendReport(int days)
+    {
+        var r = await app.Report(days);
+        Post(new JsonObject
+        {
+            ["type"] = "usage", ["days"] = days, ["failed"] = app.CountFailed,
+            ["report"] = r is null ? null : JsonSerializer.SerializeToNode(new
+            {
+                r.Total, r.Projects, r.Models,
+                Times = r.Times.Select(t => new { At = t.At.ToUnixTimeMilliseconds(), t.Sum.Tokens, t.Sum.Cost, t.Sum.Priced }),
+            }, Json),
+        });
     }
 
     void Post(JsonObject o)
@@ -179,6 +203,19 @@ public partial class PillWindow : Window
             }
             case "hooks":
                 app.SetHooks(m["on"]?.GetValue<bool>() ?? true);
+                break;
+            case "usage":
+                SendReport(Math.Clamp(m["days"]?.GetValue<int>() ?? 7, 1, 90));
+                break;
+            case "set":
+                app.Set(S("name"), m["on"]?.GetValue<bool>() ?? false);
+                break;
+            case "limit":
+                app.Alerts.SetLimit(m["value"]?.GetValue<double>() ?? 0, S("unit") == "tokens" ? LimitUnit.Tokens : LimitUnit.Usd);
+                app.Refresh();
+                break;
+            case "told":
+                app.Alerts.Told(S("key"), DateOnly.FromDateTime(DateTime.Now));
                 break;
             case "askKeys":
                 SetAskKeys(m["on"]?.GetValue<bool>() ?? false);

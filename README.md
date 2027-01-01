@@ -4,7 +4,7 @@
 
 改寫自 [Perch](https://github.com/asafofer/perch)（作者 Asaf Ofer，MIT 授權）。這是獨立的非官方移植，與原作者無關；原作的版權聲明保留在 [LICENSE](LICENSE)。
 
-> 狀態：v0.3。核心邏輯有單元測試，介面在 Windows 11 上跑過。
+> 狀態：v0.4。核心邏輯有單元測試，介面在 Windows 11 上跑過。
 
 ## 功能
 
@@ -14,9 +14,12 @@
 | 即時狀態 | 開啟後在 `~/.claude/settings.json` 加入 hooks，Claude Code 一開始、做完、需要同意時立刻通知（第一次會備份成 `settings.json.before-pebble`）|
 | 從膠囊回答 | Claude 桌面版的請求可直接允許、拒絕或選答案；終端機裡的請求只顯示，請到終端機回答（與 Perch 相同的設計，避免卡住終端機）|
 | 回到工作階段 | 桌面版用 `claude://` 連結開啟；終端機會把視窗叫到前面；沒人在跑的工作階段會用 `claude --resume` 在 Windows Terminal 重新開啟 |
-| 用量與費用 | 膠囊顯示今日用量（可從系統匣關閉）；清單顯示今日總量，以及每個工作階段的用量、估計費用和上下文用了幾成。包含子助手與背景工作階段，同一則回答只算一次 |
-| 背景工作階段 | 其他程式用 SDK 或 `claude -p` 開的工作階段（例如 claude-mem 的觀察者）預設不列出，除非它在等你回答；可從系統匣勾選「顯示背景工作階段」|
-| 系統匣 | 開關即時狀態、背景工作階段、膠囊上的今日用量、開機啟動、結束 |
+| 用量與費用 | 膠囊顯示今日用量（可在設定頁關閉）；清單顯示今日總量，以及每個工作階段的用量、估計費用和上下文用了幾成。包含子助手與背景工作階段，同一則回答只算一次 |
+| 用量頁 | 清單右上角的長條圖按鈕。今日（每小時）、7 天、30 天的用量，以及專案和模型排行。專案是工作階段打開時的資料夾 |
+| 提醒 | 每日用量到你設的上限（美元估計值或 tokens）的 80% 和 100%、正在用的對話上下文到 80% 時，由 Pebble 角色說一聲。每件事每天只說一次；有請求在等你回答時不會出現 |
+| 背景工作階段 | 其他程式用 SDK 或 `claude -p` 開的工作階段（例如 claude-mem 的觀察者）預設不列出，除非它在等你回答；可在設定頁打開「顯示背景工作階段」|
+| 設定頁 | 清單右上角的設定按鈕。即時狀態、每日用量上限、上下文提醒、膠囊上的今日用量、背景工作階段、偶爾說話、開機啟動 |
+| 系統匣 | 打開清單、用量頁、設定頁，結束 Pebble |
 
 ### 費用怎麼估
 
@@ -90,10 +93,11 @@ Pebble 不會刪除或修改你的專案檔案，對話紀錄只讀不寫。它�
 |---|---|---|
 | `%USERPROFILE%\.claude\projects\*.jsonl`、`%APPDATA%\Claude\claude-code-sessions` | 只讀取；對話紀錄只讀新增的部分 | 有更新時（最多每 5 秒一次），另外每 60 秒檢查一次 |
 | `%APPDATA%\Pebble\server.json` | 寫入連接埠與密鑰，結束時刪掉 | 啟動／結束 |
-| `%APPDATA%\Pebble\usage.db` | 每則回答的 token 數、時間、模型、估計費用、工作階段編號，以及每個紀錄檔的路徑和讀到哪裡。不含對話內容；對話紀錄刪掉後，這裡的統計還在 | 有更新時 |
+| `%APPDATA%\Pebble\usage.db` | 每則回答的 token 數、時間、模型、估計費用、工作階段編號和它的資料夾，以及每個紀錄檔的路徑和讀到哪裡。不含對話內容；對話紀錄刪掉後，這裡的統計還在 | 有更新時 |
+| `%APPDATA%\Pebble\alerts.json` | 每日用量上限、要不要提醒上下文，以及今天提醒過什麼 | 改設定或提醒時 |
 | `%APPDATA%\Pebble\prices.json` | 只讀取你自己放的價格檔 | 啟動 |
 | `%LOCALAPPDATA%\Pebble\WebView2` | 介面的瀏覽器快取 | 啟動 |
-| `%USERPROFILE%\.claude\settings.json` | 加入或移除 Pebble 的 hooks；其他設定和別人的 hooks 保持不變。第一次改之前備份成 `settings.json.before-pebble`，每次改之前另存 `settings.json.pebble-previous`。檔案有註解或格式不標準時不會改 | 只有你在系統匣勾選「即時狀態」時 |
+| `%USERPROFILE%\.claude\settings.json` | 加入或移除 Pebble 的 hooks；其他設定和別人的 hooks 保持不變。第一次改之前備份成 `settings.json.before-pebble`，每次改之前另存 `settings.json.pebble-previous`。檔案有註解或格式不標準時不會改 | 只有你打開「即時狀態」時 |
 | 登錄檔 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `Pebble` 值 | 開機啟動 | 只有你勾選「開機時啟動」時 |
 | 網路 | 只聽本機 `127.0.0.1`，需要密鑰，外部連不進來；不會連上網 | 開著時 |
 | 開啟程式 | `claude://` 連結、把終端機視窗叫到前面，或用 Windows Terminal 執行 `claude --resume <id>` | 只有你按「前往」時 |
@@ -106,7 +110,7 @@ Pebble 不會刪除或修改你的專案檔案，對話紀錄只讀不寫。它�
 
 ## 移除
 
-1. 系統匣 → 取消勾選「即時狀態」（只拿掉 Pebble 的 hooks）與「開機時啟動」。
+1. 設定頁 → 關閉「即時狀態」（只拿掉 Pebble 的 hooks）與「開機時啟動」。
 2. 系統匣 → 結束。
 3. 刪掉解壓縮的資料夾，以及 `%APPDATA%\Pebble`、`%LOCALAPPDATA%\Pebble`。
 
