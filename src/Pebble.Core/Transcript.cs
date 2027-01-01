@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using static Pebble.Core.Transcript;
 
 namespace Pebble.Core;
 
@@ -14,67 +15,81 @@ public sealed class Digest
     public string? PendingTool;
 }
 
+/// <summary>Takes a transcript line by line and keeps its digest up to date.</summary>
+public sealed class TranscriptParser
+{
+    readonly Digest d = new();
+    readonly List<(string Id, string Name)> open = new();
+
+    public Digest Digest
+    {
+        get { d.PendingTool = d.TurnOpen && open.Count > 0 ? open[^1].Name : null; return d; }
+    }
+
+    /// <summary>False when the line is not a whole JSON object.</summary>
+    public bool Add(string line)
+    {
+        JsonObject? o;
+        try { o = JsonNode.Parse(line) as JsonObject; } catch (JsonException) { return false; }
+        if (o is null) return false;
+        var type = S(o, "type");
+        if (type == "custom-title" && S(o, "customTitle") is { Length: > 0 } ct) d.Title = ct;
+        else if (type == "ai-title" && S(o, "aiTitle") is { Length: > 0 } at && d.Title is null) d.Title = at;
+        else if (type == "summary" && S(o, "summary") is { Length: > 0 } sm && d.Title is null) d.Title = sm;
+        if (B(o, "isSidechain")) return true;
+        if (S(o, "sessionId") is { } sid) d.SessionId = sid;
+        if (S(o, "cwd") is { } cwd) d.Cwd = cwd;
+        if (S(o, "gitBranch") is { Length: > 0 } br && br != "HEAD") d.Branch = br;
+        if (S(o, "entrypoint") is { } ep) d.Entrypoint = ep;
+        if ((type != "user" && type != "assistant") || B(o, "isMeta")) return true;
+
+        var message = o["message"] as JsonObject;
+        var content = message?["content"];
+        var blocks = (content as JsonArray)?.OfType<JsonObject>().ToList() ?? new List<JsonObject>();
+        if (type == "assistant")
+        {
+            var stop = message is null ? null : S(message, "stop_reason");
+            d.TurnOpen = stop is not ("end_turn" or "stop_sequence" or "max_tokens" or "refusal");
+            foreach (var b in blocks.Where(b => S(b, "type") == "tool_use"))
+            {
+                var name = S(b, "name") ?? "";
+                open.Add((S(b, "id") ?? "", name));
+                var step = Activity(name, b["input"] as JsonObject ?? new JsonObject());
+                if (step is not null) d.Step = step;
+            }
+        }
+        else if (IsInterrupt(content))
+        {
+            d.TurnOpen = false; d.Interrupted = true; open.Clear();
+            if (S(o, "timestamp") is { } its && DateTimeOffset.TryParse(its, out var iw)) d.LastTimestamp = iw;
+            return true;
+        }
+        else
+        {
+            d.TurnOpen = true;
+            var answered = blocks.Where(b => S(b, "type") == "tool_result").Select(b => S(b, "tool_use_id")).ToHashSet();
+            open.RemoveAll(x => answered.Contains(x.Id));
+        }
+        if (!d.TurnOpen) open.Clear();
+
+        var text = Text(content);
+        if (string.IsNullOrEmpty(text)) return true;
+        if (S(o, "timestamp") is { } ts && DateTimeOffset.TryParse(ts, out var when)) d.LastTimestamp = when;
+        if (type == "user") { d.LastUserText = text; d.Step = null; }
+        else d.LastAssistantText = text;
+        d.Interrupted = false;
+        d.LastRole = type;
+        return true;
+    }
+}
+
 public static class Transcript
 {
     public static Digest Parse(IEnumerable<string> lines)
     {
-        var d = new Digest();
-        var open = new List<(string Id, string Name)>();
-        foreach (var line in lines)
-        {
-            JsonObject? o;
-            try { o = JsonNode.Parse(line) as JsonObject; } catch (JsonException) { continue; }
-            if (o is null) continue;
-            var type = S(o, "type");
-            if (type == "custom-title" && S(o, "customTitle") is { Length: > 0 } ct) d.Title = ct;
-            else if (type == "ai-title" && S(o, "aiTitle") is { Length: > 0 } at && d.Title is null) d.Title = at;
-            else if (type == "summary" && S(o, "summary") is { Length: > 0 } sm && d.Title is null) d.Title = sm;
-            if (B(o, "isSidechain")) continue;
-            if (S(o, "sessionId") is { } sid) d.SessionId = sid;
-            if (S(o, "cwd") is { } cwd) d.Cwd = cwd;
-            if (S(o, "gitBranch") is { Length: > 0 } br && br != "HEAD") d.Branch = br;
-            if (S(o, "entrypoint") is { } ep) d.Entrypoint = ep;
-            if ((type != "user" && type != "assistant") || B(o, "isMeta")) continue;
-
-            var message = o["message"] as JsonObject;
-            var content = message?["content"];
-            var blocks = (content as JsonArray)?.OfType<JsonObject>().ToList() ?? new List<JsonObject>();
-            if (type == "assistant")
-            {
-                var stop = message is null ? null : S(message, "stop_reason");
-                d.TurnOpen = stop is not ("end_turn" or "stop_sequence" or "max_tokens" or "refusal");
-                foreach (var b in blocks.Where(b => S(b, "type") == "tool_use"))
-                {
-                    var name = S(b, "name") ?? "";
-                    open.Add((S(b, "id") ?? "", name));
-                    var step = Activity(name, b["input"] as JsonObject ?? new JsonObject());
-                    if (step is not null) d.Step = step;
-                }
-            }
-            else if (IsInterrupt(content))
-            {
-                d.TurnOpen = false; d.Interrupted = true; open.Clear();
-                if (S(o, "timestamp") is { } its && DateTimeOffset.TryParse(its, out var iw)) d.LastTimestamp = iw;
-                continue;
-            }
-            else
-            {
-                d.TurnOpen = true;
-                var answered = blocks.Where(b => S(b, "type") == "tool_result").Select(b => S(b, "tool_use_id")).ToHashSet();
-                open.RemoveAll(x => answered.Contains(x.Id));
-            }
-            if (!d.TurnOpen) open.Clear();
-
-            var text = Text(content);
-            if (string.IsNullOrEmpty(text)) continue;
-            if (S(o, "timestamp") is { } ts && DateTimeOffset.TryParse(ts, out var when)) d.LastTimestamp = when;
-            if (type == "user") { d.LastUserText = text; d.Step = null; }
-            else d.LastAssistantText = text;
-            d.Interrupted = false;
-            d.LastRole = type;
-        }
-        d.PendingTool = d.TurnOpen && open.Count > 0 ? open[^1].Name : null;
-        return d;
+        var p = new TranscriptParser();
+        foreach (var line in lines) p.Add(line);
+        return p.Digest;
     }
 
     public static bool IsInterrupt(JsonNode? content) => content switch
@@ -132,5 +147,5 @@ public static class Transcript
     }
 
     internal static string? S(JsonObject o, string k) => o[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-    static bool B(JsonObject o, string k) => o[k] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
+    internal static bool B(JsonObject o, string k) => o[k] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 }

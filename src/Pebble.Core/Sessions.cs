@@ -67,26 +67,18 @@ public static class SessionScanner
     public static TimeSpan WorkingFor = TimeSpan.FromMinutes(10);
 
     /// <summary>Every Claude Code transcript changed in the last two weeks, newest first.</summary>
-    public static IEnumerable<string> Transcripts(string root)
+    public static IEnumerable<FileInfo> Transcripts(string root)
     {
-        if (!Directory.Exists(root)) return Array.Empty<string>();
+        if (!Directory.Exists(root)) return Array.Empty<FileInfo>();
         var since = DateTime.UtcNow.AddDays(-MaxAgeDays);
         return new DirectoryInfo(root).EnumerateFiles("*.jsonl", SearchOption.TopDirectoryOnly).Concat(
                 new DirectoryInfo(root).EnumerateDirectories().SelectMany(d => d.EnumerateFiles("*.jsonl", SearchOption.TopDirectoryOnly)))
             .Where(f => f.LastWriteTimeUtc >= since)
-            .OrderByDescending(f => f.LastWriteTimeUtc)
-            .Select(f => f.FullName);
+            .OrderByDescending(f => f.LastWriteTimeUtc);
     }
 
-    /// <summary>Reads a transcript, sharing it with Claude Code which may be writing it.</summary>
-    public static Digest Read(string path)
-    {
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        using var r = new StreamReader(fs);
-        var lines = new List<string>();
-        while (r.ReadLine() is { } l) lines.Add(l);
-        return Transcript.Parse(lines);
-    }
+    /// <summary>Started by a program through the SDK or "claude -p", not by you in a terminal or the app.</summary>
+    public static bool IsBackground(string? entrypoint) => entrypoint?.StartsWith("sdk-", StringComparison.Ordinal) == true;
 
     /// <summary>A row from the transcript, then from what the hooks said, which wins when it is newer.</summary>
     public static Session Build(string id, Digest d, DateTimeOffset fileTime, Live? live, DesktopSessions.Entry? desk, DateTimeOffset now)
