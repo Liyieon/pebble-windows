@@ -98,7 +98,8 @@ public sealed class SessionStore(string projectsRoot, DesktopSessions desktop)
             else
             {
                 var follower = hit.Follower ?? new TranscriptFollower(f.FullName);
-                try { d = follower.Update(); } catch (IOException) { continue; }
+                try { d = follower.Update(); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }   // the others still show
                 digests[f.FullName] = (mtime, f.Length, follower, d);
             }
             if (d.LastRole is null) continue;   // nothing said yet

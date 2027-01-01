@@ -4,9 +4,9 @@
 
 改寫自 [Perch](https://github.com/asafofer/perch)（作者 Asaf Ofer，MIT 授權）。這是獨立的非官方移植，與原作者無關；原作的版權聲明保留在 [LICENSE](LICENSE)。
 
-> 狀態：v0.1 草稿。核心邏輯有單元測試；Windows 介面部分還沒在真正的 Windows 上跑過。
+> 狀態：v0.2。核心邏輯有單元測試，介面在 Windows 11 上跑過。
 
-## 功能（v0.1）
+## 功能
 
 | 功能 | 說明 |
 |---|---|
