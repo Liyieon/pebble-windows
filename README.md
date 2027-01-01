@@ -4,7 +4,7 @@
 
 改寫自 [Perch](https://github.com/asafofer/perch)（作者 Asaf Ofer，MIT 授權）。這是獨立的非官方移植，與原作者無關；原作的版權聲明保留在 [LICENSE](LICENSE)。
 
-> 狀態：v0.2。核心邏輯有單元測試，介面在 Windows 11 上跑過。
+> 狀態：v0.3。核心邏輯有單元測試，介面在 Windows 11 上跑過。
 
 ## 功能
 
@@ -14,8 +14,19 @@
 | 即時狀態 | 開啟後在 `~/.claude/settings.json` 加入 hooks，Claude Code 一開始、做完、需要同意時立刻通知（第一次會備份成 `settings.json.before-pebble`）|
 | 從膠囊回答 | Claude 桌面版的請求可直接允許、拒絕或選答案；終端機裡的請求只顯示，請到終端機回答（與 Perch 相同的設計，避免卡住終端機）|
 | 回到工作階段 | 桌面版用 `claude://` 連結開啟；終端機會把視窗叫到前面；沒人在跑的工作階段會用 `claude --resume` 在 Windows Terminal 重新開啟 |
+| 用量與費用 | 膠囊顯示今日用量（可從系統匣關閉）；清單顯示今日總量，以及每個工作階段的用量、估計費用和上下文用了幾成。包含子助手與背景工作階段，同一則回答只算一次 |
 | 背景工作階段 | 其他程式用 SDK 或 `claude -p` 開的工作階段（例如 claude-mem 的觀察者）預設不列出，除非它在等你回答；可從系統匣勾選「顯示背景工作階段」|
-| 系統匣 | 開關即時狀態、背景工作階段、開機啟動、結束 |
+| 系統匣 | 開關即時狀態、背景工作階段、膠囊上的今日用量、開機啟動、結束 |
+
+### 費用怎麼估
+
+照 [Anthropic API 定價](https://platform.claude.com/docs/en/about-claude/pricing)換算，只是參考值：訂閱方案不是這樣收費。用到沒有定價的模型時會顯示「估計至少」。內建價格在 `src/Pebble.Core/prices.json`（2027-01-01 查的）。價格變動或有新模型時，在 `%APPDATA%\Pebble\prices.json` 放同樣格式的檔案，只寫要改的模型，重新啟動後生效；過去的費用也會照新價格重算。
+
+```json
+{ "models": { "claude-opus-5-6": { "input": 4, "output": 20, "cacheRead": 0.2, "context": 1000000 } } }
+```
+
+單位是每百萬 tokens 的美元。`input`、`output` 必填；`cacheRead` 不寫就是 `input` 的十分之一。
 
 ## 快捷鍵
 
@@ -65,7 +76,7 @@ dotnet publish src/Pebble  -c Release -r win-x64 --self-contained -p:PublishSing
 
 | 路徑 | 內容 |
 |---|---|
-| `src/Pebble.Core` | 對話紀錄解析、hook 事件、狀態合併、hook 安裝、本機伺服器。純邏輯，有測試 |
+| `src/Pebble.Core` | 對話紀錄解析、hook 事件、狀態合併、用量統計與價格、hook 安裝、本機伺服器。純邏輯，有測試 |
 | `src/Pebble` | WPF 外殼：膠囊視窗、WebView2、快捷鍵、系統匣、切換視窗 |
 | `src/Pebble/ui` | 介面（純 HTML/CSS/JS）|
 | `src/PebbleHook` | `pebble-hook.exe`，Claude Code 的 hook 呼叫它，把事件轉給 Pebble |
@@ -79,6 +90,8 @@ Pebble 不會刪除或修改你的專案檔案，對話紀錄只讀不寫。它�
 |---|---|---|
 | `%USERPROFILE%\.claude\projects\*.jsonl`、`%APPDATA%\Claude\claude-code-sessions` | 只讀取；對話紀錄只讀新增的部分 | 有更新時（最多每 5 秒一次），另外每 60 秒檢查一次 |
 | `%APPDATA%\Pebble\server.json` | 寫入連接埠與密鑰，結束時刪掉 | 啟動／結束 |
+| `%APPDATA%\Pebble\usage.db` | 每則回答的 token 數、時間、模型、估計費用、工作階段編號，以及每個紀錄檔的路徑和讀到哪裡。不含對話內容；對話紀錄刪掉後，這裡的統計還在 | 有更新時 |
+| `%APPDATA%\Pebble\prices.json` | 只讀取你自己放的價格檔 | 啟動 |
 | `%LOCALAPPDATA%\Pebble\WebView2` | 介面的瀏覽器快取 | 啟動 |
 | `%USERPROFILE%\.claude\settings.json` | 加入或移除 Pebble 的 hooks；其他設定和別人的 hooks 保持不變。第一次改之前備份成 `settings.json.before-pebble`，每次改之前另存 `settings.json.pebble-previous`。檔案有註解或格式不標準時不會改 | 只有你在系統匣勾選「即時狀態」時 |
 | 登錄檔 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 的 `Pebble` 值 | 開機啟動 | 只有你勾選「開機時啟動」時 |
@@ -87,7 +100,7 @@ Pebble 不會刪除或修改你的專案檔案，對話紀錄只讀不寫。它�
 | `%APPDATA%\Pebble\outbox\*.txt` | 暫存你要傳給 Claude 的訊息，終端機一讀到就刪掉 | 只有你按「送出」時 |
 | 剪貼簿 | 工作階段還開著時，把你的訊息放進剪貼簿，再把它的視窗叫到前面，由你貼上 | 只有你按「送出」時 |
 | 傳訊息給 Claude | 選「Claude 桌面版」：開 `claude://code/new?q=…&folder=…`，桌面版會先請你確認資料夾，按 Enter 才送出。選「終端機」且工作階段已關閉時，用 Windows Terminal 執行 `claude --resume <id> "<你的訊息>"`；Claude 照常在終端機裡問你權限 | 只有你按「送出」時 |
-| `%APPDATA%\Pebble\quiet`、`show-background`、`clear-window-2.*`、`error.log` | 記住「Pebble 偶爾說話」關閉、要不要列出背景工作階段、透明視窗能不能用、錯誤紀錄 | 需要時 |
+| `%APPDATA%\Pebble\quiet`、`show-background`、`hide-usage`、`clear-window-2.*`、`error.log` | 記住「Pebble 偶爾說話」關閉、要不要列出背景工作階段、要不要在膠囊顯示今日用量、透明視窗能不能用、錯誤紀錄 | 需要時 |
 
 允許／拒絕只會送給 Claude 桌面版的請求，而且要你按按鈕或 `Ctrl+Alt+Y`／`Ctrl+Alt+N`。
 

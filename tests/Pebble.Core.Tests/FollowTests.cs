@@ -89,6 +89,23 @@ public class FollowTests
     }
 
     [Fact]
+    public void AProgramInsideASessionIsBackground()
+    {
+        var path = Path.Combine(dir, "i.jsonl");
+        File.WriteAllText(path, User("summarise", "\"entrypoint\":\"claude-desktop\",\"entrypointInherited\":true,"));
+        Assert.True(SessionScanner.IsBackground(TranscriptFollower.Entrypoint(path)));
+        File.WriteAllText(path, User("mine", "\"entrypoint\":\"claude-desktop\","));
+        Assert.Equal("claude-desktop", TranscriptFollower.Entrypoint(path));
+    }
+
+    [Fact]
+    public void AShortenedConversationKeepsWhatYouSaid()
+    {
+        var d = Transcript.Parse([User("my question"), User("This session is being continued", "\"isCompactSummary\":true,")]);
+        Assert.Equal("my question", d.LastUserText);
+    }
+
+    [Fact]
     public async Task TheWatcherReportsSessionsButNotTheirHelpers()
     {
         var root = Path.Combine(dir, "watched");

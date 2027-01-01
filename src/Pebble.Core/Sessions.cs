@@ -21,6 +21,9 @@ public sealed record Session
     public int? Pid { get; init; }
     public Ask? Ask { get; init; }
     public string? TranscriptPath { get; init; }
+    public string? Model { get; init; }
+    /// <summary>How much conversation the last answer was given, in tokens.</summary>
+    public long? ContextTokens { get; init; }
 }
 
 /// <summary>The latest thing a session's hooks said. It beats the transcript, which can only guess.</summary>
@@ -118,6 +121,8 @@ public static class SessionScanner
             Pid = live?.Pid,
             Ask = ask,
             TranscriptPath = live?.TranscriptPath,
+            Model = d.Model,
+            ContextTokens = d.ContextTokens,
         };
     }
 

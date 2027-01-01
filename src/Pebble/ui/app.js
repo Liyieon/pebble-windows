@@ -13,7 +13,7 @@
   const still = () => opaque || reduced();
 
   const st = {
-    sessions: [], hooks: true, now: Date.now(), chatty: true,
+    sessions: [], today: null, usageOnPill: true, hooks: true, now: Date.now(), chatty: true,
     mode: "tab", peekId: null, pinned: false, sel: 0, filter: "",
     hover: false, leaveTimer: 0, peekTimer: 0, failed: {},
     composeId: null, draft: "", composeNote: "", via: (() => { try { return localStorage.getItem("via") || "desktop"; } catch { return "desktop"; } })(),
@@ -29,6 +29,23 @@
     if (m < 60) return `${m} 分鐘`;
     const h = Math.round(m / 60);
     return h < 24 ? `${h} 小時` : `${Math.round(h / 24)} 天`;
+  };
+  // 1234567 → "1.23M": three digits are enough to compare by.
+  const count = (n) => {
+    for (const [size, unit] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]])
+      if (n >= size * 0.9995) { const v = n / size; return v.toFixed(v < 9.995 ? 2 : v < 99.95 ? 1 : 0) + unit; }
+    return String(n);
+  };
+  // What it would cost at API prices; "at least" when a model has no price.
+  const worth = (u) => `估計${u.priced ? "" : "至少"} $${u.cost < 99.995 ? u.cost.toFixed(2) : Math.round(u.cost).toLocaleString("en-US")}`;
+  const used = (s) => {
+    const parts = [];
+    if (s.usage) parts.push(`${count(s.usage.tokens)} tokens`, worth(s.usage));
+    if (s.context) {
+      const full = Math.round(s.context.tokens / s.context.window * 100);
+      parts.push(`<span class="${full >= 80 ? "full" : ""}" title="上下文：${count(s.context.tokens)}／${count(s.context.window)} tokens">上下文 ${full}%</span>`);
+    }
+    return parts.length ? `<div class="u">${parts.join(" · ")}</div>` : "";
   };
   const byId = (id) => st.sessions.find((s) => s.id === id);
   const needsYou = () => st.sessions.filter((s) => s.status === "asking");
@@ -167,7 +184,8 @@
     const n = needsYou().length;
     const working = st.sessions.filter((s) => s.status === "working").length;
     const state = n ? "asking" : working ? "working" : "idle";
-    const label = n ? `<span class="count">${n} 個需要你</span>` : working ? `${working} 個工作中` : "";
+    const today = st.today && st.usageOnPill ? `<span class="today" title="今日用量，${worth(st.today)}">今日 ${count(st.today.tokens)}</span>` : "";
+    const label = (n ? `<span class="count">${n} 個需要你</span>` : working ? `<span>${working} 個工作中</span>` : "") + today;
     const tab = `<div class="panel tab-panel"><div class="tab${label ? "" : " only"}" data-act="tab">${mascot(state, 26)}${label}</div></div>`;
     if (!st.say) return `<div class="stage">${tab}</div>`;
     return `<div class="stage say-stage">${tab}<div class="say" data-act="say" title="點我傳訊息給 Claude">
@@ -292,13 +310,14 @@
         items += `<div class="item ${idx === st.sel ? "sel" : ""}" data-act="row" data-i="${idx}">
           <span class="dot ${s.status}" aria-hidden="true"></span>
           <div class="body"><div class="t">${esc(s.title || "未命名的工作階段")}</div>
-          <div class="s">${esc(s.project ? s.project + " · " : "")}${esc(sub)}</div></div>
+          <div class="s">${esc(s.project ? s.project + " · " : "")}${esc(sub)}</div>${used(s)}</div>
           <span class="age">${ago(s.updated)}</span>${reply}</div>`;
       }
     }
     const banner = st.hooks ? "" : `<div class="banner"><span>開啟即時狀態後，Claude Code 一完成或需要你同意就會通知，也能直接在這裡允許。</span>
       <button class="primary" data-act="hooks">開啟</button></div>`;
     return `<div class="stage"><div class="panel list"><div class="in"><header><input placeholder="輸入文字篩選…  ↑↓ 選擇 · Enter 開啟 · Tab 傳訊息"></header>
+      ${st.today ? `<div class="spent"><span>今日用量</span><b>${count(st.today.tokens)}</b> tokens<span class="cost" title="照 API 定價換算的參考值，訂閱方案不是這樣收費">${worth(st.today)}</span></div>` : ""}
       ${banner}<div class="scroll">${items || `<div class="empty">最近兩週沒有 Claude Code 工作階段。</div>`}</div></div></div></div>`;
   }
 
@@ -474,6 +493,7 @@
       case "snapshot": {
         const before = st.mode === "peek" ? byId(st.peekId) : null;
         st.sessions = m.sessions; st.hooks = m.hooks; st.now = m.now;
+        st.today = m.today; st.usageOnPill = m.usageOnPill;
         if (typeof m.chatty === "boolean") st.chatty = m.chatty;
         if (before && before.status === "asking") {
           const now = byId(before.id);

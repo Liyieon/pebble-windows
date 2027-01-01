@@ -17,7 +17,7 @@ public partial class App : Application
     // The slow scan catches what Windows missed and ages "working" into "stopped".
     readonly DispatcherTimer scan = new() { Interval = TimeSpan.FromSeconds(5) };
     static readonly TimeSpan SlowScan = TimeSpan.FromSeconds(60);
-    readonly ChangeWatcher transcripts = new(Paths.ClaudeProjects, "*.jsonl", 1);
+    readonly ChangeWatcher transcripts = new(Paths.ClaudeProjects, "*.jsonl", int.MaxValue);   // helpers' too: they use tokens
     readonly ChangeWatcher desktopList = new(Paths.DesktopSessions, "local_*.json", 2);
     DateTime lastScan;
     bool refreshing, refreshAgain;
@@ -55,11 +55,53 @@ public partial class App : Application
         scan.Tick += (_, _) =>
         {
             transcripts.Ensure(); desktopList.Ensure();
-            if (transcripts.Take() | desktopList.Take() || DateTime.UtcNow - lastScan >= SlowScan) Refresh();
+            var slow = DateTime.UtcNow - lastScan >= SlowScan;
+            if (transcripts.Take() || slow) countAgain = true;
+            if (countAgain | desktopList.Take()) Refresh();
         };
         transcripts.Ensure(); desktopList.Ensure();
         scan.Start();
         Refresh();
+        StartCounting();
+    }
+
+    // ---------- usage: counted in the background, so the list never waits for it ----------
+    readonly CancellationTokenSource closing = new();
+    volatile UsageStore? usage;
+    volatile UsageView spent = UsageView.None;
+    volatile bool countAgain;
+
+    public Prices Prices { get; private set; } = null!;
+
+    /// <summary>The first count reads every transcript there is, once. Later ones read what was added.</summary>
+    void StartCounting()
+    {
+        Prices = new Prices(Paths.PricesFile);
+        if (Prices.Problem is not null) Log(Prices.Problem);
+        _ = Task.Run(() =>
+        {
+            var u = new UsageStore(Paths.ClaudeProjects, Paths.UsageFile, Prices);
+            u.Update(closing.Token);
+            usage = u;
+        }).ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully) Refresh();
+            else if (t.IsFaulted) Log(t.Exception);   // everything else works without it
+        }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    void Count()
+    {
+        if (usage is not { } u) { countAgain = false; return; }   // not ready, or it failed
+        var today = DateOnly.FromDateTime(DateTime.Now);
+        if (!countAgain && spent.Day == today) return;
+        countAgain = false;
+        try
+        {
+            if (u.Update(closing.Token) || spent.Day != today) spent = new(today, u.Day(today), u.Sessions());
+        }
+        catch (Exception) when (closing.IsCancellationRequested) { }   // Pebble is closing
+        catch (Exception e) { usage = null; spent = UsageView.None; Log(e); }   // no usage until the next start, rather than an error every 5 seconds
     }
 
     // ---------- the pill: clear window if it works on this PC, else the opaque one ----------
@@ -195,6 +237,15 @@ public partial class App : Application
         set { if (value) Touch(BackgroundFile); else TryDelete(BackgroundFile); }
     }
 
+    static string HideUsageFile => Path.Combine(Paths.Dir, "hide-usage");
+
+    /// <summary>Whether the pill shows what today used. Off when %APPDATA%\Pebble\hide-usage exists.</summary>
+    public static bool UsageOnPill
+    {
+        get => !File.Exists(HideUsageFile);
+        set { if (value) TryDelete(HideUsageFile); else Touch(HideUsageFile); }
+    }
+
     public SessionStore Store => store!;
     public bool HooksInstalled => HookInstaller.IsInstalled(Paths.ClaudeSettings);
 
@@ -204,11 +255,11 @@ public partial class App : Application
         if (refreshing) { refreshAgain = true; return; }   // one scan at a time; this one runs right after
         refreshing = true;
         lastScan = DateTime.UtcNow;
-        _ = Task.Run(() => store.Refresh(DateTimeOffset.Now))
+        _ = Task.Run(() => { Count(); return store.Refresh(DateTimeOffset.Now); })
             .ContinueWith(t =>
             {
                 refreshing = false;
-                if (t.IsCompletedSuccessfully) pill.ShowSnapshot(t.Result, HooksInstalled);
+                if (t.IsCompletedSuccessfully) pill.ShowSnapshot(t.Result, HooksInstalled, spent);
                 else Log(t.Exception);
                 if (refreshAgain) { refreshAgain = false; Refresh(); }
             }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -263,12 +314,15 @@ public partial class App : Application
         var background = new Forms.ToolStripMenuItem("顯示背景工作階段");
         background.Click += (_, _) => { ShowBackground = !ShowBackground; store!.ShowBackground = ShowBackground; Refresh(); };
         menu.Items.Add(background);
+        var onPill = new Forms.ToolStripMenuItem("在膠囊顯示今日用量");
+        onPill.Click += (_, _) => { UsageOnPill = !UsageOnPill; Refresh(); };
+        menu.Items.Add(onPill);
         var auto = new Forms.ToolStripMenuItem("開機時啟動");
         auto.Click += (_, _) => Autostart.Set(!Autostart.IsOn);
         menu.Items.Add(auto);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("結束", null, (_, _) => Shutdown());
-        menu.Opening += (_, _) => { hooks.Checked = HooksInstalled; auto.Checked = Autostart.IsOn; chatty.Checked = Chatty; background.Checked = ShowBackground; };
+        menu.Opening += (_, _) => { hooks.Checked = HooksInstalled; auto.Checked = Autostart.IsOn; chatty.Checked = Chatty; background.Checked = ShowBackground; onPill.Checked = UsageOnPill; };
         tray = new Forms.NotifyIcon
         {
             Text = "Pebble",
@@ -288,6 +342,7 @@ public partial class App : Application
     void CleanUp()
     {
         scan.Stop();
+        closing.Cancel();
         transcripts.Dispose(); desktopList.Dispose();
         if (tray is not null) tray.Visible = false;
         if (server is not null)
@@ -296,6 +351,13 @@ public partial class App : Application
             try { File.Delete(Paths.ServerFile); } catch (IOException) { }
         }
         tray?.Dispose();
+        usage?.Dispose();
         single?.Dispose();
     }
+}
+
+/// <summary>What the interface shows of the usage: today's and each session's.</summary>
+public sealed record UsageView(DateOnly Day, UsageSum Today, Dictionary<string, UsageSum> Sessions)
+{
+    public static readonly UsageView None = new(default, default, new());
 }

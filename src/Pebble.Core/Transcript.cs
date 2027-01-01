@@ -13,6 +13,9 @@ public sealed class Digest
     public bool TurnOpen, Interrupted;
     /// <summary>The tool call still waiting for its result when the file ends, if the turn is open.</summary>
     public string? PendingTool;
+    /// <summary>The model of the last answer, and how many tokens of conversation it was given. Null right after /compact.</summary>
+    public string? Model;
+    public long? ContextTokens;
 }
 
 /// <summary>Takes a transcript line by line and keeps its digest up to date.</summary>
@@ -41,13 +44,19 @@ public sealed class TranscriptParser
         if (S(o, "cwd") is { } cwd) d.Cwd = cwd;
         if (S(o, "gitBranch") is { Length: > 0 } br && br != "HEAD") d.Branch = br;
         if (S(o, "entrypoint") is { } ep) d.Entrypoint = ep;
+        if (type == "system" && S(o, "subtype") == "compact_boundary") d.ContextTokens = null;
         if ((type != "user" && type != "assistant") || B(o, "isMeta")) return true;
+
+        if (B(o, "isCompactSummary")) return true;   // written by Claude Code when it shortens the conversation, not by you
 
         var message = o["message"] as JsonObject;
         var content = message?["content"];
         var blocks = (content as JsonArray)?.OfType<JsonObject>().ToList() ?? new List<JsonObject>();
         if (type == "assistant")
         {
+            // Messages Claude Code makes up itself ("<synthetic>") count nothing.
+            if (message?["usage"] is JsonObject u && N(u, "input_tokens") + N(u, "cache_read_input_tokens") + N(u, "cache_creation_input_tokens") is > 0 and var given)
+            { d.ContextTokens = given; d.Model = S(message, "model"); }
             var stop = message is null ? null : S(message, "stop_reason");
             d.TurnOpen = stop is not ("end_turn" or "stop_sequence" or "max_tokens" or "refusal");
             foreach (var b in blocks.Where(b => S(b, "type") == "tool_use"))
@@ -147,5 +156,6 @@ public static class Transcript
     }
 
     internal static string? S(JsonObject o, string k) => o[k] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+    internal static long N(JsonObject o, string k) => o[k] is JsonValue v && v.TryGetValue<long>(out var n) ? n : 0;
     internal static bool B(JsonObject o, string k) => o[k] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 }
