@@ -72,12 +72,25 @@ public partial class App : Application
     volatile bool countAgain;
 
     public Prices Prices { get; private set; } = null!;
+    public Alerts Alerts { get; } = new(Paths.AlertsFile);
+    /// <summary>Counting gave up: there are no numbers until the next start.</summary>
+    public bool CountFailed { get; private set; }
+
+    /// <summary>The usage page's numbers. Null while the first count runs, or when counting failed.</summary>
+    public async Task<UsageReport?> Report(int days)
+    {
+        if (usage is not { } u) return null;
+        try { return await Task.Run(() => u.Report(DateOnly.FromDateTime(DateTime.Now), days)); }
+        catch (Exception) when (closing.IsCancellationRequested) { return null; }
+        catch (Exception e) { Log(e); CountFailed = true; return null; }
+    }
 
     /// <summary>The first count reads every transcript there is, once. Later ones read what was added.</summary>
     void StartCounting()
     {
         Prices = new Prices(Paths.PricesFile);
         if (Prices.Problem is not null) Log(Prices.Problem);
+        if (Alerts.Problem is not null) Log(Alerts.Problem);
         _ = Task.Run(() =>
         {
             var u = new UsageStore(Paths.ClaudeProjects, Paths.UsageFile, Prices);
@@ -86,7 +99,7 @@ public partial class App : Application
         }).ContinueWith(t =>
         {
             if (t.IsCompletedSuccessfully) Refresh();
-            else if (t.IsFaulted) Log(t.Exception);   // everything else works without it
+            else if (t.IsFaulted) { CountFailed = true; Log(t.Exception); }   // everything else works without it
         }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
@@ -101,7 +114,7 @@ public partial class App : Application
             if (u.Update(closing.Token) || spent.Day != today) spent = new(today, u.Day(today), u.Sessions());
         }
         catch (Exception) when (closing.IsCancellationRequested) { }   // Pebble is closing
-        catch (Exception e) { usage = null; spent = UsageView.None; Log(e); }   // no usage until the next start, rather than an error every 5 seconds
+        catch (Exception e) { usage = null; spent = UsageView.None; CountFailed = true; Log(e); }   // no usage until the next start, rather than an error every 5 seconds
     }
 
     // ---------- the pill: clear window if it works on this PC, else the opaque one ----------
@@ -301,28 +314,29 @@ public partial class App : Application
         Refresh();
     }
 
+    /// <summary>A switch on the settings page.</summary>
+    public void Set(string name, bool on)
+    {
+        switch (name)
+        {
+            case "hooks": SetHooks(on); return;
+            case "chatty": Chatty = on; break;
+            case "background": ShowBackground = on; store!.ShowBackground = on; break;
+            case "usageOnPill": UsageOnPill = on; break;
+            case "autostart": Autostart.Set(on); break;
+            case "contextAlert": Alerts.SetContext(on); break;
+        }
+        Refresh();
+    }
+
     void SetUpTray()
     {
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("顯示所有工作階段 (Ctrl+Alt+P)", null, (_, _) => pill?.Toggle());
-        var hooks = new Forms.ToolStripMenuItem("即時狀態（Claude Code hooks）") { CheckOnClick = false };
-        hooks.Click += (_, _) => SetHooks(!HooksInstalled);
-        menu.Items.Add(hooks);
-        var chatty = new Forms.ToolStripMenuItem("讓 Pebble 偶爾說話");
-        chatty.Click += (_, _) => { Chatty = !Chatty; pill?.SetChatty(Chatty); };
-        menu.Items.Add(chatty);
-        var background = new Forms.ToolStripMenuItem("顯示背景工作階段");
-        background.Click += (_, _) => { ShowBackground = !ShowBackground; store!.ShowBackground = ShowBackground; Refresh(); };
-        menu.Items.Add(background);
-        var onPill = new Forms.ToolStripMenuItem("在膠囊顯示今日用量");
-        onPill.Click += (_, _) => { UsageOnPill = !UsageOnPill; Refresh(); };
-        menu.Items.Add(onPill);
-        var auto = new Forms.ToolStripMenuItem("開機時啟動");
-        auto.Click += (_, _) => Autostart.Set(!Autostart.IsOn);
-        menu.Items.Add(auto);
+        menu.Items.Add("用量", null, (_, _) => pill?.Open("usage"));
+        menu.Items.Add("設定", null, (_, _) => pill?.Open("settings"));
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("結束", null, (_, _) => Shutdown());
-        menu.Opening += (_, _) => { hooks.Checked = HooksInstalled; auto.Checked = Autostart.IsOn; chatty.Checked = Chatty; background.Checked = ShowBackground; onPill.Checked = UsageOnPill; };
         tray = new Forms.NotifyIcon
         {
             Text = "Pebble",

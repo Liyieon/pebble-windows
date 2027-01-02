@@ -163,4 +163,66 @@ public sealed class UsageTests : IDisposable
         Assert.Equal((6, "claude-opus-5-6"), (d.ContextTokens, d.Model));
         Assert.Null(Transcript.Parse([Answer("1", 9), """{"type":"system","subtype":"compact_boundary"}"""]).ContextTokens);
     }
+
+    static string In(string cwd) => $$"""{"type":"user","cwd":{{System.Text.Json.JsonSerializer.Serialize(cwd)}},"message":{"content":"hi"} }""";
+
+    [Fact]
+    public void AReportSplitsByDayProjectAndModel()
+    {
+        var now = DateTimeOffset.Now;
+        Write("p/a.jsonl", In(@"C:\work\one"), Answer("1", 100), In(@"C:\work\one\src"), Answer("2", 100, "claude-haiku-5-5", at: now.AddDays(-2)));
+        Write("p/a/subagents/h.jsonl", In(@"C:\elsewhere"), Answer("3", 100));
+        Write("q/b.jsonl", In(@"C:\work\one\.claude\worktrees\x-1"), Answer("4", 100));
+        Write("r/c.jsonl", In(@"C:\work\two"), Answer("5", 50, "mystery"), Answer("6", 1, at: now.AddDays(-7)));
+        Write("s/d.jsonl", Answer("7", 20));                          // never says where it was
+        var s = Open(); s.Update();
+
+        var week = s.Report(Today, 7);
+        Assert.Equal(7, week.Times.Count);
+        Assert.Equal(600 + 150 + 120, week.Times[6].Sum.Tokens);
+        Assert.Equal(200, week.Times[4].Sum.Tokens);
+        Assert.Equal(week.Total.Tokens, week.Times.Sum(t => t.Sum.Tokens));
+        Assert.Equal(new[] { ("one", 800L), ("two", 150L), ("", 120L) }, week.Projects.Select(p => (p.Name, p.Tokens)));
+        Assert.Equal(new[] { "claude-opus-5-6", "claude-haiku-5-5", "mystery" }, week.Models.Select(m => m.Name));
+        Assert.False(week.Models[2].Priced);
+
+        var day = s.Report(Today, 1);
+        Assert.Equal(24, day.Times.Count);                            // no clock change today
+        Assert.Equal(870, day.Times.Sum(t => t.Sum.Tokens));
+        var month = s.Report(Today, 30);
+        Assert.Equal((101, 200), (month.Times[22].Sum.Tokens, month.Times[27].Sum.Tokens));
+    }
+
+    [Fact]
+    public void ProjectsWithTheSameNameAreToldApart()
+    {
+        Write("p/a.jsonl", In(@"C:\x\app"), Answer("1", 2));
+        Write("q/b.jsonl", In(@"C:\y\app"), Answer("2", 1));
+        var s = Open(); s.Update();
+        Assert.Equal(new[] { @"x\app", @"y\app" }, s.Report(Today, 1).Projects.Select(p => p.Name));
+    }
+
+    [Fact]
+    public void AProjectIsTheFolderTheSessionWasOpenedIn()
+    {
+        Write("C--Extra----My-app/a.jsonl", In(@"C:\Extra 領域\My app\src\deep"), Answer("1", 3));
+        Write("x/b.jsonl", In(@"C:\me\.tool\runs\1"), Answer("2", 2));
+        Write("y/c.jsonl", In(@"C:\me\.tool\runs\2"), Answer("3", 1));
+        var s = Open(); s.Update();
+        Assert.Equal(new[] { (".tool", 203L), ("My app", 103L) }, s.Report(Today, 1).Projects.Select(p => (p.Name, p.Tokens)));
+    }
+
+    [Fact]
+    public void ACountFromBeforeFoldersWereKeptFindsThem()
+    {
+        Write("p/a.jsonl", In(@"C:\x\app"), Answer("1", 2));
+        var s = Open(); s.Update(); s.Dispose();
+        using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Db};Pooling=False"))
+        {
+            db.Open();
+            using var c = db.CreateCommand(); c.CommandText = "DROP TABLE folder"; c.ExecuteNonQuery();
+        }
+        s = Open(); s.Update();
+        Assert.Equal("app", Assert.Single(s.Report(Today, 1).Projects).Name);
+    }
 }

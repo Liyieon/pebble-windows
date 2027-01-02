@@ -6,6 +6,12 @@ namespace Pebble.Core;
 /// <summary>Tokens used and what they would cost at API prices. Priced is false when some model had no price.</summary>
 public readonly record struct UsageSum(long Tokens, double Cost, bool Priced);
 
+/// <summary>One line of a breakdown: a moment, a project or a model.</summary>
+public sealed record UsagePart(string Name, long Tokens, double Cost, bool Priced);
+
+/// <summary>A stretch of days: in all, by hour (one day) or day, and by project and model, the largest first.</summary>
+public sealed record UsageReport(UsageSum Total, List<(DateTimeOffset At, UsageSum Sum)> Times, List<UsagePart> Projects, List<UsagePart> Models);
+
 /// <summary>Counts the tokens in every transcript, helpers' included, into a small database: numbers, ids and model names,
 /// never what was said. It remembers how far each file was read, so a restart reads only what is new, and what was
 /// counted stays when a transcript is deleted.</summary>
@@ -16,6 +22,7 @@ public sealed class UsageStore : IDisposable
     readonly SqliteConnection db;
     readonly object gate = new();
     readonly Dictionary<string, (DateTime Mtime, long Length)> seen = new();
+    readonly HashSet<string> placed = new();   // sessions whose folder is known
 
     public UsageStore(string root, string dbFile, Prices prices)
     {
@@ -29,6 +36,9 @@ public sealed class UsageStore : IDisposable
             db = Open(dbFile);
         }
         Reprice();
+        using var known = Command("SELECT session FROM folder");
+        using var r = known.ExecuteReader();
+        while (r.Read()) placed.Add(r.GetString(0));
     }
 
     static SqliteConnection Open(string file)
@@ -47,6 +57,7 @@ public sealed class UsageStore : IDisposable
                     read INTEGER NOT NULL, searches INTEGER NOT NULL, fast INTEGER NOT NULL, us INTEGER NOT NULL, cost REAL) WITHOUT ROWID;
                 CREATE INDEX IF NOT EXISTS message_at ON message (at);
                 CREATE TABLE IF NOT EXISTS file (path TEXT PRIMARY KEY, offset INTEGER NOT NULL, mark BLOB NOT NULL) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS folder (session TEXT PRIMARY KEY, path TEXT NOT NULL) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
                 """;
             cmd.ExecuteNonQuery();
@@ -110,6 +121,7 @@ public sealed class UsageStore : IDisposable
                     var state = (f.LastWriteTimeUtc, f.Length);
                     if (known && s == state) continue;
                     any |= Count(f.FullName, f.Length);
+                    any |= FindFolder(f.FullName);
                     seen[f.FullName] = state;
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // next time
@@ -127,9 +139,7 @@ public sealed class UsageStore : IDisposable
             reader = r.Read() ? new(path, r.GetInt64(0), r.GetFieldValue<byte[]>(1)) : new(path);
         if (reader.Offset == length) return false;   // read to the end before Pebble was restarted
 
-        // <project>/<session>.jsonl, or <project>/<session>/subagents/….jsonl for its helpers
-        var parts = rel.Split(Path.DirectorySeparatorChar);
-        var session = parts.Length > 2 ? parts[1] : Path.GetFileNameWithoutExtension(path);
+        var session = SessionOf(rel);
 
         using var tx = db.BeginTransaction();
         // An answer is written once per block, each time with the count so far: the largest is the whole.
@@ -155,6 +165,29 @@ public sealed class UsageStore : IDisposable
         using (var at = Command("INSERT OR REPLACE INTO file VALUES ($p, $o, $m)", ("$p", rel), ("$o", reader.Offset), ("$m", reader.Mark))) at.ExecuteNonQuery();
         tx.Commit();
         return changed > 0;
+    }
+
+    // <project>/<session>.jsonl, or <project>/<session>/subagents/….jsonl for its helpers
+    static string SessionOf(string rel)
+    {
+        var parts = rel.Split(Path.DirectorySeparatorChar);
+        return parts.Length > 2 ? parts[1] : Path.GetFileNameWithoutExtension(rel);
+    }
+
+    /// <summary>The folder a session was opened in. Transcripts name the one Claude is in at the time, which can be deeper;
+    /// Claude Code names the transcript's own folder after the right one, with a dash for anything but letters and digits.</summary>
+    bool FindFolder(string path)
+    {
+        var rel = Path.GetRelativePath(root, path);
+        var session = SessionOf(rel);
+        if (placed.Contains(session) || TranscriptFollower.Folder(path) is not { } folder) return false;
+        var name = rel.Split(Path.DirectorySeparatorChar)[0];
+        for (var up = folder; up is not null; up = Path.GetDirectoryName(up))
+            if (string.Concat(up.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-')).Equals(name, StringComparison.OrdinalIgnoreCase)) { folder = up; break; }
+        using var put = Command("INSERT OR IGNORE INTO folder VALUES ($s, $p)", ("$s", session), ("$p", folder));
+        put.ExecuteNonQuery();
+        placed.Add(session);
+        return true;
     }
 
     readonly record struct Message(string Key, long At, string Model, TokenCount Tokens, bool Fast, bool UsOnly);
@@ -203,6 +236,52 @@ public sealed class UsageStore : IDisposable
     /// <summary>A whole day on this PC's clock.</summary>
     public UsageSum Day(DateOnly day) => Between(Midnight(day), Midnight(day.AddDays(1)));
     static DateTimeOffset Midnight(DateOnly day) => new(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local));
+
+    /// <summary>The last so many days, today included. One day is split by hour, more by day.</summary>
+    public UsageReport Report(DateOnly today, int days)
+    {
+        var first = today.AddDays(1 - days);
+        DateTimeOffset from = Midnight(first), to = Midnight(today.AddDays(1));
+        var edges = new List<DateTimeOffset>();
+        if (days == 1) for (var t = from; t < to; t = t.AddHours(1)) edges.Add(t.ToLocalTime());
+        else for (var d = first; d <= today; d = d.AddDays(1)) edges.Add(Midnight(d));
+        edges.Add(to);
+        lock (gate)
+        {
+            var times = new List<(DateTimeOffset, UsageSum)>();
+            for (var i = 0; i + 1 < edges.Count; i++) times.Add((edges[i], Between(edges[i], edges[i + 1])));
+            var folders = Parts("COALESCE(path, '')", "LEFT JOIN folder USING (session)", from, to)
+                .GroupBy(p => ProjectFolder(p.Name), StringComparer.OrdinalIgnoreCase)
+                .Select(g => new UsagePart(g.Key, g.Sum(p => p.Tokens), g.Sum(p => p.Cost), g.All(p => p.Priced))).ToList();
+            // Two folders with the same name: show the one they are in as well.
+            var twice = folders.GroupBy(p => Ask.FileName(p.Name), StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var projects = folders.Select(p => p with { Name = Ask.FileName(p.Name) is var n && twice.Contains(n) && Path.GetDirectoryName(p.Name) is { } up ? Ask.FileName(up) + "\\" + n : n })
+                .OrderByDescending(p => p.Tokens).ToList();
+            return new(Between(from, to), times, projects, Parts("model", "", from, to));
+        }
+    }
+
+    List<UsagePart> Parts(string by, string join, DateTimeOffset from, DateTimeOffset to)
+    {
+        using var c = Command($"SELECT {by}, {Sums} FROM message {join} WHERE at >= $from AND at < $to GROUP BY 1 ORDER BY 2 DESC",
+            ("$from", from.ToUnixTimeMilliseconds()), ("$to", to.ToUnixTimeMilliseconds()));
+        using var r = c.ExecuteReader();
+        var all = new List<UsagePart>();
+        while (r.Read()) { var u = Sum(r, 1); all.Add(new(r.GetString(0), u.Tokens, u.Cost, u.Priced)); }
+        return all;
+    }
+
+    /// <summary>A worktree Claude Code made belongs to the project it was made from. What a program keeps in its own
+    /// folder (".claude-mem") is one project, however many folders it has in there.</summary>
+    static string ProjectFolder(string path)
+    {
+        path = path.TrimEnd('\\', '/');
+        var i = path.Replace('/', '\\').IndexOf(@"\.claude\worktrees\", StringComparison.OrdinalIgnoreCase);
+        if (i > 0) return path[..i];
+        var dot = path.Replace('/', '\\').IndexOf(@"\.");
+        var end = dot < 0 ? -1 : path.IndexOfAny(['\\', '/'], dot + 1);
+        return end < 0 ? path : path[..end];
+    }
 
     /// <summary>What each session used in all, its helpers included.</summary>
     public Dictionary<string, UsageSum> Sessions()

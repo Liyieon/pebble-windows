@@ -19,6 +19,8 @@ public static class Paths
     public static string UsageFile => Path.Combine(Dir, "usage.db");
     /// <summary>Yours, if you make one: prices that replace or add to the built-in ones.</summary>
     public static string PricesFile => Path.Combine(Dir, "prices.json");
+    /// <summary>Your daily limit and which reminders were given today.</summary>
+    public static string AlertsFile => Path.Combine(Dir, "alerts.json");
     public static string ClaudeSettings => Path.Combine(Home, ".claude", "settings.json");
     public static string ClaudeProjects => Path.Combine(Home, ".claude", "projects");
 
