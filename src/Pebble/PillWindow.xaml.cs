@@ -18,6 +18,7 @@ public partial class PillWindow : Window
     bool ready;
     List<Session> last = new();
     bool lastHooks;
+    UsageView lastUsage = UsageView.None;
     const int HkList = 1, HkAllow = 2, HkDeny = 3, HkOpen = 4, HkAway = 5;
     bool askKeys;
     /// <summary>Clear window, so the character can sit over the panel's edge. False: the older opaque window cut to shape.</summary>
@@ -96,13 +97,13 @@ public partial class PillWindow : Window
                 Dispatcher.BeginInvoke(() => app.WebCrashed(this, new Exception($"WebView2: {e.ProcessFailedKind}, {e.Reason}, exit code {e.ExitCode}")));
             }
         };
-        core.NavigationCompleted += (_, _) => { ready = true; app.WebStarted(this); ShowSnapshot(last, lastHooks); };
+        core.NavigationCompleted += (_, _) => { ready = true; app.WebStarted(this); ShowSnapshot(last, lastHooks, lastUsage); };
         core.Navigate(Clear ? "https://pebble.local/index.html" : "https://pebble.local/index.html?opaque");
     }
 
-    public void ShowSnapshot(List<Session> sessions, bool hooks)
+    public void ShowSnapshot(List<Session> sessions, bool hooks, UsageView usage)
     {
-        last = sessions; lastHooks = hooks;
+        last = sessions; lastHooks = hooks; lastUsage = usage;
         if (!ready) return;
         var node = new JsonObject
         {
@@ -110,17 +111,21 @@ public partial class PillWindow : Window
             ["hooks"] = hooks,
             ["now"] = DateTimeOffset.Now.ToUnixTimeMilliseconds(),
             ["chatty"] = App.Chatty,
-            ["sessions"] = JsonSerializer.SerializeToNode(sessions.Take(40).Select(View), Json),
+            ["today"] = usage.Today.Tokens > 0 ? JsonSerializer.SerializeToNode(usage.Today, Json) : null,
+            ["usageOnPill"] = App.UsageOnPill,
+            ["sessions"] = JsonSerializer.SerializeToNode(sessions.Take(40).Select(s => View(s, usage)), Json),
         };
         Post(node);
     }
 
     /// <summary>What the interface needs of a session, nothing more.</summary>
-    static object View(Session s) => new
+    object View(Session s, UsageView usage) => new
     {
         s.Id, s.Title, s.Project, s.Status, s.Step, s.LastUser, s.LastAssistant,
         Updated = s.Updated.ToUnixTimeMilliseconds(),
         Desktop = s.DesktopId is not null,
+        Usage = usage.Sessions.TryGetValue(s.Id, out var used) ? used : (UsageSum?)null,
+        Context = s.ContextTokens is { } c ? new { Tokens = c, Window = app.Prices.Window(s.Model, c) } : null,
         Ask = s.Ask is null ? null : new
         {
             s.Ask.Id, s.Ask.Kind, s.Ask.Title, s.Ask.Subject, s.Ask.Answerable,
@@ -179,7 +184,7 @@ public partial class PillWindow : Window
                 SetAskKeys(m["on"]?.GetValue<bool>() ?? false);
                 break;
             case "ready":
-                ShowSnapshot(last, lastHooks);
+                ShowSnapshot(last, lastHooks, lastUsage);
                 break;
         }
     }

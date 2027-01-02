@@ -15,6 +15,10 @@ public static class Paths
     /// <summary>Pebble's own folder: server.json (port + token), settings, logs.</summary>
     public static string Dir => Path.Combine(AppData, "Pebble");
     public static string ServerFile => Path.Combine(Dir, "server.json");
+    /// <summary>Token counts per message, never what was said.</summary>
+    public static string UsageFile => Path.Combine(Dir, "usage.db");
+    /// <summary>Yours, if you make one: prices that replace or add to the built-in ones.</summary>
+    public static string PricesFile => Path.Combine(Dir, "prices.json");
     public static string ClaudeSettings => Path.Combine(Home, ".claude", "settings.json");
     public static string ClaudeProjects => Path.Combine(Home, ".claude", "projects");
 

@@ -66,6 +66,8 @@ kbd { font: 11px "Cascadia Code", Consolas, monospace; color: #8c919b; margin-le
 .tab { height: 36px; display: inline-flex; align-items: center; gap: 8px; padding: 0 14px 0 6px; white-space: nowrap; color: var(--dim); }
 .tab.only { padding: 0 13px; }
 .tab .count { color: var(--ask); font-weight: 600; }
+.tab .today { font-variant-numeric: tabular-nums; }
+.tab span:not(.m) + .today { border-left: 1px solid var(--line); padding-left: 8px; }
 
 /* peek card */
 .peek > .in { width: 400px; padding: 14px 16px 16px; }
@@ -100,8 +102,13 @@ kbd { font: 11px "Cascadia Code", Consolas, monospace; color: #8c919b; margin-le
 @media (prefers-reduced-motion: reduce) { .dot { animation: none !important; } }
 .item .t { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
 .item .s { color: var(--dim); font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.item .u { color: #8c919b; font-size: 11px; margin-top: 2px; font-variant-numeric: tabular-nums; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.item .u .full { color: var(--ask); }
+.spent { display: flex; align-items: baseline; gap: 6px; padding: 4px 12px 2px; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+.spent b { color: var(--text); font-size: 14px; }
+.spent .cost { margin-left: auto; }
 .item .age { color: #8c919b; font-size: 11px; flex: none; }
-.scroll { max-height: 440px; overflow-y: auto; }
+.scroll { max-height: 440px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.2) transparent; }
 .empty { color: var(--dim); padding: 18px; text-align: center; }
 .banner { margin: 6px 4px 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; color: var(--dim); font-size: 12px;
   display: flex; gap: 8px; align-items: center; }
