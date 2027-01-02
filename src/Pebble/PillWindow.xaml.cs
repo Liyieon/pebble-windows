@@ -86,6 +86,16 @@ public partial class PillWindow : Window
         core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith("https://pebble.local/")) e.Cancel = true; };
         core.NewWindowRequested += (_, e) => e.Handled = true;
         core.DownloadStarting += (_, e) => e.Cancel = true;
+        core.ProcessFailed += (_, e) =>
+        {
+            // Other kinds (the GPU process, for one) restart by themselves.
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) core.Reload();
+            else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                ready = false;
+                Dispatcher.BeginInvoke(() => app.WebCrashed(this, new Exception($"WebView2: {e.ProcessFailedKind}, {e.Reason}, exit code {e.ExitCode}")));
+            }
+        };
         core.NavigationCompleted += (_, _) => { ready = true; app.WebStarted(this); ShowSnapshot(last, lastHooks); };
         core.Navigate(Clear ? "https://pebble.local/index.html" : "https://pebble.local/index.html?opaque");
     }

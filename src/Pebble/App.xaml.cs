@@ -5,7 +5,7 @@ using Forms = System.Windows.Forms;
 
 namespace Pebble;
 
-/// <summary>Starts everything: the hook server, the transcript scan, the pill at the top of the screen and the tray icon.</summary>
+/// <summary>Starts everything: the hook server, the transcript watch, the pill at the top of the screen and the tray icon.</summary>
 public partial class App : Application
 {
     Mutex? single;
@@ -13,7 +13,14 @@ public partial class App : Application
     SessionStore? store;
     PillWindow? pill;
     Forms.NotifyIcon? tray;
-    readonly DispatcherTimer scan = new() { Interval = TimeSpan.FromSeconds(2) };
+    // Transcripts are read when Windows says one changed, at most every 5 seconds (hooks tell the urgent things at once).
+    // The slow scan catches what Windows missed and ages "working" into "stopped".
+    readonly DispatcherTimer scan = new() { Interval = TimeSpan.FromSeconds(5) };
+    static readonly TimeSpan SlowScan = TimeSpan.FromSeconds(60);
+    readonly ChangeWatcher transcripts = new(Paths.ClaudeProjects, "*.jsonl", 1);
+    readonly ChangeWatcher desktopList = new(Paths.DesktopSessions, "local_*.json", 2);
+    DateTime lastScan;
+    bool refreshing, refreshAgain;
 
     static string IconPath => Path.Combine(AppContext.BaseDirectory, "pebble.ico");
     public static string HookExe => Path.Combine(AppContext.BaseDirectory, "pebble-hook.exe");
@@ -21,26 +28,36 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        DispatcherUnhandledException += (_, a) => { Report(a.Exception); a.Handled = true; };
+        WaitForPrevious(e.Args);
+        DispatcherUnhandledException += (_, a) =>
+        {
+            a.Handled = true;
+            if (!(IsRenderFailure(a.Exception) && Restart(a.Exception))) Report(a.Exception);
+        };
         AppDomain.CurrentDomain.UnhandledException += (_, a) => Report(a.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, a) => { Log(a.Exception); a.SetObserved(); };
         single = new Mutex(true, @"Local\Pebble.single", out var first);
         if (!first) { Shutdown(); return; }
 
-        store = new SessionStore();
+        store = new SessionStore { ShowBackground = ShowBackground };
         server = new HookServer { Alongside = store.IsDesktop };
         server.Start().Save(Paths.ServerFile);
         server.OnEvent += ev => Dispatcher.Invoke(() =>
         {
             var news = store.Apply(ev);
             Refresh();
-            if (news) pill?.Announce(ev.SessionId, ev.Ask?.Id);
+            if (news && !store.Hides(ev.SessionId)) pill?.Announce(ev.SessionId, ev.Ask?.Id);
         });
         server.OnAbandoned += id => Dispatcher.Invoke(() => { store.Settle(id); Refresh(); });
 
         SetUpTray();
         OpenPill();
-        scan.Tick += (_, _) => Refresh();
+        scan.Tick += (_, _) =>
+        {
+            transcripts.Ensure(); desktopList.Ensure();
+            if (transcripts.Take() | desktopList.Take() || DateTime.UtcNow - lastScan >= SlowScan) Refresh();
+        };
+        transcripts.Ensure(); desktopList.Ensure();
         scan.Start();
         Refresh();
     }
@@ -85,6 +102,56 @@ public partial class App : Application
         Refresh();
     }
 
+    int webCrashes;
+
+    /// <summary>The interface's browser process died: give the pill a new window. After three times, leave it and say so.</summary>
+    public void WebCrashed(PillWindow w, Exception ex)
+    {
+        if (w != pill) return;
+        if (++webCrashes > 3) { Report(ex); return; }
+        Log(ex);
+        try { w.Close(); } catch (Exception) { }
+        OpenPill();
+        Refresh();
+    }
+
+    // ---------- WPF's drawing thread died: seen right after the PC wakes from sleep. Nothing in this process can draw
+    // again, so a new Pebble takes over. ----------
+    const int RenderThreadFailure = unchecked((int)0x88980406);   // UCEERR_RENDERTHREADFAILURE
+    const int MaxRestarts = 3;
+    static readonly DateTime started = DateTime.UtcNow;
+    int restarts;
+    bool restarting;
+
+    static bool IsRenderFailure(Exception ex) => ex.HResult == RenderThreadFailure;
+
+    /// <summary>"--after pid n": started by a Pebble that could not draw any more. Wait until it is gone.</summary>
+    void WaitForPrevious(string[] args)
+    {
+        if (args.Length != 3 || args[0] != "--after" || !int.TryParse(args[1], out var pid) || !int.TryParse(args[2], out restarts)) return;
+        try { using var old = System.Diagnostics.Process.GetProcessById(pid); old.WaitForExit(10_000); }
+        catch (ArgumentException) { }   // gone already
+    }
+
+    /// <summary>False when it keeps failing: three restarts in a row, each within two minutes.</summary>
+    bool Restart(Exception ex)
+    {
+        if (restarting) return true;    // the failure comes in bursts
+        var count = DateTime.UtcNow - started < TimeSpan.FromMinutes(2) ? restarts + 1 : 1;
+        if (count > MaxRestarts || Environment.ProcessPath is not { } exe) return false;
+        restarting = true;
+        Log(ex);
+        TryDelete(ClearTrial);          // the clear window is not to blame
+        try
+        {
+            System.Diagnostics.Process.Start(exe, ["--after", Environment.ProcessId.ToString(), count.ToString()]);
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { Log(e); restarting = false; return false; }
+        CleanUp();
+        Environment.Exit(0);
+        return true;
+    }
+
     // ---------- errors: written to %APPDATA%\Pebble\error.log, shown once ----------
     bool reported;
 
@@ -119,15 +186,32 @@ public partial class App : Application
         set { if (value) TryDelete(QuietFile); else Touch(QuietFile); }
     }
 
+    static string BackgroundFile => Path.Combine(Paths.Dir, "show-background");
+
+    /// <summary>Whether sessions started by programs are listed too. On when %APPDATA%\Pebble\show-background exists.</summary>
+    public static bool ShowBackground
+    {
+        get => File.Exists(BackgroundFile);
+        set { if (value) Touch(BackgroundFile); else TryDelete(BackgroundFile); }
+    }
+
     public SessionStore Store => store!;
     public bool HooksInstalled => HookInstaller.IsInstalled(Paths.ClaudeSettings);
 
     public void Refresh()
     {
         if (store is null || pill is null) return;
+        if (refreshing) { refreshAgain = true; return; }   // one scan at a time; this one runs right after
+        refreshing = true;
+        lastScan = DateTime.UtcNow;
         _ = Task.Run(() => store.Refresh(DateTimeOffset.Now))
-            .ContinueWith(t => { if (t.IsCompletedSuccessfully) pill.ShowSnapshot(t.Result, HooksInstalled); },
-                          TaskScheduler.FromCurrentSynchronizationContext());
+            .ContinueWith(t =>
+            {
+                refreshing = false;
+                if (t.IsCompletedSuccessfully) pill.ShowSnapshot(t.Result, HooksInstalled);
+                else Log(t.Exception);
+                if (refreshAgain) { refreshAgain = false; Refresh(); }
+            }, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
     /// <summary>Your answer from the pill. False when it came too late (answered in the app already).</summary>
@@ -176,12 +260,15 @@ public partial class App : Application
         var chatty = new Forms.ToolStripMenuItem("讓 Pebble 偶爾說話");
         chatty.Click += (_, _) => { Chatty = !Chatty; pill?.SetChatty(Chatty); };
         menu.Items.Add(chatty);
+        var background = new Forms.ToolStripMenuItem("顯示背景工作階段");
+        background.Click += (_, _) => { ShowBackground = !ShowBackground; store!.ShowBackground = ShowBackground; Refresh(); };
+        menu.Items.Add(background);
         var auto = new Forms.ToolStripMenuItem("開機時啟動");
         auto.Click += (_, _) => Autostart.Set(!Autostart.IsOn);
         menu.Items.Add(auto);
         menu.Items.Add(new Forms.ToolStripSeparator());
         menu.Items.Add("結束", null, (_, _) => Shutdown());
-        menu.Opening += (_, _) => { hooks.Checked = HooksInstalled; auto.Checked = Autostart.IsOn; chatty.Checked = Chatty; };
+        menu.Opening += (_, _) => { hooks.Checked = HooksInstalled; auto.Checked = Autostart.IsOn; chatty.Checked = Chatty; background.Checked = ShowBackground; };
         tray = new Forms.NotifyIcon
         {
             Text = "Pebble",
@@ -194,6 +281,14 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        CleanUp();
+        base.OnExit(e);
+    }
+
+    void CleanUp()
+    {
+        scan.Stop();
+        transcripts.Dispose(); desktopList.Dispose();
         if (tray is not null) tray.Visible = false;
         if (server is not null)
         {
@@ -202,6 +297,5 @@ public partial class App : Application
         }
         tray?.Dispose();
         single?.Dispose();
-        base.OnExit(e);
     }
 }
